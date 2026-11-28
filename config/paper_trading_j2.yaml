@@ -35,7 +35,7 @@ risk:
 monitoring:
   drift_flag_alert_count: 2
   pipeline_failure_max: 2
-  rl_mode_required: true
+  rl_mode_required: false  # WP1: prod runs b5_only (mode lock); true would require an rl_e7 rebalance that cannot happen
 
 paths:
   allocations_dir:   data/allocations_j2

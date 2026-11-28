@@ -29,11 +29,11 @@ Output schema
 
 Usage
 -----
-# Rebalance mode (RL active):
+# Production run (B.5 only; the RL mode is locked out, see PROD_MODE):
     .venv/bin/python scripts/run_prod_signal.py
 
-# B.5-only fallback (no RL):
-    .venv/bin/python scripts/run_prod_signal.py --mode b5_only
+# T=0 cold start (only way to run without an existing portfolio state):
+    .venv/bin/python scripts/run_prod_signal.py --initial
 
 # Specify date (for backtesting / validation):
     .venv/bin/python scripts/run_prod_signal.py --as-of 2026-04-24
@@ -111,6 +111,11 @@ def _init_journey_paths(journey: str) -> None:
     _AUDIT_PATH        = REPO_ROOT / cfg["paths"]["audit_trail"]
     _EXCLUDED_TICKERS  = set(cfg.get("experiment", {}).get("exclude_tickers", []) or [])
 
+# ── Production mode lock (WP1) ────────────────────────────────────────────
+# The prod entry point only runs B.5. WP5 run 2 will replace this constant with
+# the mode read from the B.5 final-gate JSON (phase_b5_final_gate.json).
+PROD_MODE = "b5_only"
+
 # ── Rebalance cadence ─────────────────────────────────────────────────────
 REBALANCE_CADENCE_DAYS = 14   # every ~2 calendar weeks (≈ every 2 trading weeks)
 
@@ -130,8 +135,13 @@ _TREND_TICKERS = list(_NON_BENCHMARK_TREND)
 
 # ── State persistence helpers ─────────────────────────────────────────────
 
-def load_portfolio_state(as_of_date: pd.Timestamp, b5_weights_df: pd.DataFrame) -> dict:
-    """Load tracked portfolio state; initialise from B.5 if no prior state exists."""
+def load_portfolio_state(as_of_date: pd.Timestamp, b5_weights_df: pd.DataFrame,
+                         initial: bool = False) -> dict:
+    """Load tracked portfolio state.
+
+    A missing state file is a cold start only when initial=True (--initial, T=0).
+    Otherwise it raises, so a lost state file cannot silently reset the portfolio.
+    """
     if CURRENT_STATE_FILE.exists():
         with open(CURRENT_STATE_FILE) as f:
             state = json.load(f)
@@ -150,8 +160,15 @@ def load_portfolio_state(as_of_date: pd.Timestamp, b5_weights_df: pd.DataFrame) 
             "last_weights":      state.get("last_weights"),
         }
 
+    if not initial:
+        raise FileNotFoundError(
+            f"Portfolio state missing at {CURRENT_STATE_FILE}; refusing silent cold start. "
+            "Restore the state file, or pass --initial for T=0."
+        )
+
     # Cold start — initialise from B.5 weights at or before as_of_date
-    trend_f = _initial_trend_frac(b5_weights_df, as_of_date, _TREND_TICKERS)
+    logger.warning("T=0 cold start (--initial): no state at %s", CURRENT_STATE_FILE)
+    trend_f =_initial_trend_frac(b5_weights_df, as_of_date, _TREND_TICKERS)
     equity_f = max(0.25, 1.0 - trend_f)
     return {
         "equity_frac":         equity_f,
@@ -384,22 +401,26 @@ def compute_allocation(
 
 # ── Main ──────────────────────────────────────────────────────────────────
 
-def main():
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Phase G.1 — Production Signal Generation")
     parser.add_argument("--journey", default="j1", help="Journey ID: j1 (default) or j2, j3, ...")
     parser.add_argument("--config",    default="config/base.yaml")
     parser.add_argument("--universe",  default="config/universes/sp500.yaml")
-    parser.add_argument("--mode",      choices=["rl_e7", "b5_only"], default="rl_e7")
-    parser.add_argument("--mode-override", choices=["rl_e7", "b5_only"], default=None,
-                        help="Force mode override (bypasses G.4 switching rule)")
+    # WP1 mode lock: prod runs B.5 only. No RL mode and no mode override are accepted.
+    parser.add_argument("--mode", choices=[PROD_MODE], default=PROD_MODE)
     parser.add_argument("--as-of",     default=None,
                         help="Override date (YYYY-MM-DD); defaults to latest in price data")
+    parser.add_argument("--initial", action="store_true",
+                        help="T=0 cold start: allow a missing portfolio state file")
     parser.add_argument("--force-rebalance", action="store_true",
                         help="Force a rebalance decision regardless of cadence")
     parser.add_argument("--dry-run",   action="store_true",
                         help="Compute but do not write allocation or state files")
-    parser.add_argument("--model-path", default=str(PRODUCTION_MODEL))
-    args = parser.parse_args()
+    return parser
+
+
+def main():
+    args = build_parser().parse_args()
     _init_journey_paths(args.journey)
 
     t0 = time.perf_counter()
@@ -429,19 +450,11 @@ def main():
     logger.info("Loading sector features …")
     sector_features_df = pd.read_parquet(SECTOR_FEATURES_PATH)
 
-    # Load production model (None in b5_only mode)
+    # No RL model is loaded in prod: the mode lock (PROD_MODE) is B.5 only.
     model = None
-    if args.mode == "rl_e7":
-        model_path = Path(args.model_path)
-        if model_path.exists():
-            logger.info("Loading production model from %s …", model_path)
-            model = PPO.load(str(model_path))
-        else:
-            logger.warning("Model not found at %s — switching to b5_only", model_path)
-            args.mode = "b5_only"
 
-    # Load or initialise portfolio state
-    portfolio_state = load_portfolio_state(as_of_date, b5_weights_df)
+    # Load portfolio state (missing state fails unless --initial is given)
+    portfolio_state = load_portfolio_state(as_of_date, b5_weights_df, initial=args.initial)
     nav_s = portfolio_state["nav_series"]
     logger.info("Portfolio state: equity=%.3f trend=%.3f cash=%.3f nav=%.4f (history=%d entries)",
                 portfolio_state["equity_frac"], portfolio_state["trend_frac"],
@@ -467,6 +480,7 @@ def main():
     switching_engine = SwitchingRuleEngine(
         b5_sharpe_ref=1.296,
         b5_maxdd_ref=-0.2448,
+        allow_rl=False,  # WP1 mode lock: prod never returns rl_e7
     )
 
     audit_df = query_decisions(end=str(as_of_date.date()), audit_path=_AUDIT_PATH)
@@ -482,12 +496,12 @@ def main():
     new_mode, switch_reason = switching_engine.evaluate(
         audit_df=audit_df,
         drift_flags_df=drift_flags_df,
-        mode=args.mode,
-        manual_override=args.mode_override,
+        mode=PROD_MODE,
+        manual_override=None,
     )
 
-    if new_mode != args.mode:
-        logger.warning("G.4 mode switch: %s → %s (%s)", args.mode, new_mode, switch_reason)
+    if new_mode != PROD_MODE:
+        logger.warning("G.4 mode switch: %s → %s (%s)", PROD_MODE, new_mode, switch_reason)
     else:
         logger.info("G.4 switching rule: mode=%s unchanged (%s)", new_mode, switch_reason)
 

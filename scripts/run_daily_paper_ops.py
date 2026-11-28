@@ -150,6 +150,14 @@ def main() -> None:
     args = parser.parse_args()
 
     cfg = load_config(args.journey)
+    # WP1 mode lock: daily ops is B.5 only. A per-journey model_path would reach
+    # an RL policy, so it is rejected before any step writes anything.
+    if cfg.get("model_path"):
+        raise SystemExit(
+            f"[mode lock] journey {args.journey} config sets model_path={cfg['model_path']!r}. "
+            "Daily ops runs B.5 only and rejects per-journey RL model paths. "
+            "Remove model_path from the journey config."
+        )
     logger.info("=== Phase H Daily Paper Ops | date=%s | config=%s NAV=$%.0f ===",
                 args.date, cfg["version"], cfg["capital"]["initial_nav"])
 
@@ -167,11 +175,10 @@ def main() -> None:
         logger.info("[data refresh] skipped (%s)", reason)
 
     # Step 1: G.1 signal generation
-    signal_cmd = [PYTHON, str(SCRIPTS_DIR / "run_prod_signal.py"), "--as-of", args.date, "--journey", args.journey]
-    if cfg.get("model_path"):  # optional per-journey model override; absent → production E.7
-        signal_cmd += ["--model-path", str(REPO_ROOT / cfg["model_path"])]
+    signal_cmd = [PYTHON, str(SCRIPTS_DIR / "run_prod_signal.py"), "--as-of", args.date, "--journey", args.journey,
+                  "--mode", "b5_only"]
     if args.initial:
-        signal_cmd.append("--force-rebalance")  # T=0: RL must fire its action, not carry forward B.5 defaults
+        signal_cmd += ["--initial", "--force-rebalance"]  # T=0 cold start; rebalance now
     if args.dry_run:
         signal_cmd.append("--dry-run")
     ok, err = run_step("G.1 signal", signal_cmd)
