@@ -41,7 +41,23 @@ PERIODS = {
 }
 
 
-def load_inputs(config_path: str, universe_path: str, trend_assets: list[str]) -> dict:
+def load_inputs(
+    config_path: str,
+    universe_path: str,
+    trend_assets: list[str],
+    pit_rank: bool = False,
+    data_end: str | None = None,
+    exclude_non_stock_from_pool: bool = True,
+) -> dict:
+    """Load prices, stock features and the volatility score for one universe.
+
+    pit_rank=False (default) keeps the original behaviour: percentile ranks over every column of the
+    feature panel, with the point-in-time mask applied only after scoring (B.2 active mask).
+    pit_rank=True restricts the rank pool to active members of the universe before ranking
+    (liquidity_rank and the sector medians use the same pool). With exclude_non_stock_from_pool=False
+    the ETF/VIX columns stay in the pool (ablation only).
+    data_end (YYYY-MM-DD) drops every price and feature row after that date before any computation.
+    """
     base_config, universe_config = load_config(config_path, universe_path)
     pit_mask = None
     if not universe_config.is_static and universe_config.pit_mask_path:
@@ -63,19 +79,39 @@ def load_inputs(config_path: str, universe_path: str, trend_assets: list[str]) -
         )
     )
     data_dict = ingestion.fetch_universe_data(tickers=tickers, start_date=base_config.backtest.start_date)
+    cutoff = pd.Timestamp(data_end) if data_end is not None else None
+    if cutoff is not None:
+        data_dict = {t: df.loc[df.index <= cutoff] for t, df in data_dict.items()}
     prices = ingestion.build_all_matrices(data_dict)["adj_close"].ffill()
+    if cutoff is not None:
+        prices = prices.loc[prices.index <= cutoff]
+
+    members = None
+    if pit_rank:
+        stock_cols = list(universe_config.tickers.keys())
+        if pit_mask is None:
+            members = pd.DataFrame(True, index=prices.index, columns=stock_cols)
+        else:
+            members = pit_mask.reindex(columns=stock_cols, fill_value=False).astype(bool)
+        if not exclude_non_stock_from_pool:
+            non_stock = [t for t in tickers if t not in stock_cols]
+            members = members.reindex(columns=stock_cols + non_stock, fill_value=True)
+
     stock_features = StockFeatureGenerator(
         data_dict,
         benchmark_ticker=universe_config.benchmark,
         sector_mapping=dict(universe_config.tickers),
+        members=members,
     ).generate()
     return {
         "base_config": base_config,
         "universe_config": universe_config,
         "prices": prices,
         "stock_features": stock_features,
-        "vol_scores": compute_volatility_score_frame(stock_features),
+        "vol_scores": compute_volatility_score_frame(stock_features, members=members),
         "pit_mask": pit_mask,
+        "pit_rank": pit_rank,
+        "data_end": data_end,
         "trend_assets": [asset for asset in trend_assets if asset in prices.columns],
     }
 

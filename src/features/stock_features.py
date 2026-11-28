@@ -4,6 +4,8 @@ from typing import Dict, Any, Optional
 from src.features.base import BaseFeatureGenerator
 import logging
 
+from src.data.membership import member_flags
+
 logger = logging.getLogger(__name__)
 
 
@@ -13,11 +15,15 @@ class StockFeatureGenerator(BaseFeatureGenerator):
         data_dict: Dict[str, pd.DataFrame],
         benchmark_ticker: str = "SPY",
         sector_mapping: Optional[Dict[str, str]] = None,
+        members: Optional[pd.DataFrame] = None,
         **kwargs: Any,
     ):
         super().__init__(data_dict, **kwargs)
         self.benchmark_ticker = benchmark_ticker
         self.sector_mapping = sector_mapping or {}
+        # Optional date x ticker boolean membership. When given, the cross-sectional pools for
+        # liquidity_rank and the sector medians hold active members only (no ETFs, no non-members).
+        self.members = members
 
     def generate(self) -> pd.DataFrame:
         stock_tickers = [t for t in self.data_dict if t != self.benchmark_ticker]
@@ -171,9 +177,23 @@ class StockFeatureGenerator(BaseFeatureGenerator):
         panel.index.names = ["date", "ticker"]
         panel = panel.sort_index()
 
+        flags = None if self.members is None else member_flags(self.members, panel.index)
+
+        def pooled(name: str) -> pd.Series:
+            series = panel[name]
+            return series if flags is None else series.where(flags)
+
+        def sector_median(name: str) -> pd.Series:
+            if flags is None:
+                return panel.groupby(["date", "_sector"])[name].transform("median")
+            return pooled(name).groupby(
+                [panel.index.get_level_values("date"), panel["_sector"].to_numpy()]
+            ).transform("median")
+
         # ── Cross-sectional liquidity rank ────────────────────────────────────
         panel["liquidity_rank"] = (
-            panel.groupby(level="date")["avg_dollar_volume_63d"]
+            pooled("avg_dollar_volume_63d")
+            .groupby(level="date")
             .rank(pct=True)
         )
 
@@ -181,9 +201,9 @@ class StockFeatureGenerator(BaseFeatureGenerator):
         if self.sector_mapping:
             tickers_idx = panel.index.get_level_values("ticker")
             panel["_sector"] = tickers_idx.map(self.sector_mapping)
-            sector_med = panel.groupby(["date", "_sector"])["ret_3m"].transform("median")
+            sector_med = sector_median("ret_3m")
             panel["sector_rel_momentum_3m"] = panel["ret_3m"] - sector_med
-            sector_med_6m = panel.groupby(["date", "_sector"])["ret_6m"].transform("median")
+            sector_med_6m = sector_median("ret_6m")
             panel["sector_rel_momentum_6m"] = panel["ret_6m"] - sector_med_6m
             panel.drop(columns=["_sector"], inplace=True)
         else:
