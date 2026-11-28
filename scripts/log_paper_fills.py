@@ -38,7 +38,10 @@ Usage
 import argparse
 import json
 import logging
+import os
+import shutil
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 import numpy as np
@@ -48,6 +51,8 @@ import yaml
 REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
+
+from src.rl.audit_trail import DEFAULT_JOURNEY  # noqa: E402
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logger = logging.getLogger(__name__)
@@ -249,15 +254,75 @@ def update_positions(
     return pos_df
 
 
-def append_slippage_summary(fills: pd.DataFrame, cfg: dict) -> None:
+def _write_csv_atomic(df: pd.DataFrame, path: Path) -> None:
+    tmp = path.with_name(path.name + ".tmp")
+    df.to_csv(tmp, index=False)
+    os.replace(tmp, path)
+
+
+def migrate_slippage_summary_add_journey(
+    summary_path: Path,
+    journey: str = DEFAULT_JOURNEY,
+    now: datetime | None = None,
+) -> Path | None:
+    """Tag a legacy slippage_summary.csv (no ``journey`` column) with ``journey``, once.
+
+    Values are read as text so the rewrite does not change them. The original
+    file is copied to ``<name>.bak_<UTC timestamp>`` first.
+
+    Returns:
+        Path of the backup file if a migration ran, else None.
+    """
+    summary_path = Path(summary_path)
+    if not summary_path.exists():
+        return None
+    df = pd.read_csv(summary_path, dtype=str, keep_default_na=False)
+    if "journey" in df.columns:
+        return None
+    stamp = (now or datetime.now(timezone.utc)).strftime("%Y%m%dT%H%M%SZ")
+    backup = summary_path.with_name(f"{summary_path.name}.bak_{stamp}")
+    shutil.copy2(summary_path, backup)
+    df.insert(0, "journey", journey)
+    _write_csv_atomic(df, summary_path)
+    logger.info("Migrated %s: backup at %s, journey=%s", summary_path, backup, journey)
+    return backup
+
+
+def append_slippage_summary(
+    fills: pd.DataFrame,
+    cfg: dict,
+    journey: str = DEFAULT_JOURNEY,
+    summary_path: Path | None = None,
+) -> None:
+    """Upsert this run's fill rows into slippage_summary.csv on (journey, date).
+
+    Rows already stored for the same journey and fill date are replaced. If the
+    stored rows are identical to the new ones, the file is not rewritten.
+    """
+    if fills.empty:
+        return
     pt_dir = REPO_ROOT / cfg["paths"]["paper_trading_dir"]
-    summary_path = pt_dir / "slippage_summary.csv"
-    if not fills.empty:
-        summary_cols = ["date", "signal_date", "ticker", "sleeve", "action",
-                        "actual_slippage_bps", "slippage_flagged", "notional_usd"]
-        row = fills[summary_cols]
-        header = not summary_path.exists()
-        row.to_csv(summary_path, mode="a", index=False, header=header)
+    summary_path = Path(summary_path) if summary_path else pt_dir / "slippage_summary.csv"
+    summary_cols = ["date", "signal_date", "ticker", "sleeve", "action",
+                    "actual_slippage_bps", "slippage_flagged", "notional_usd"]
+    new = fills[summary_cols].astype(str)
+    new.insert(0, "journey", str(journey))
+
+    if not summary_path.exists():
+        _write_csv_atomic(new, summary_path)
+        return
+
+    migrate_slippage_summary_add_journey(summary_path)
+    existing = pd.read_csv(summary_path, dtype=str, keep_default_na=False)
+    key_mask = (existing["journey"] == str(journey)) & existing["date"].isin(set(new["date"]))
+    if key_mask.any():
+        old = existing.loc[key_mask].reset_index(drop=True)
+        if list(old.columns) == list(new.columns) and old.equals(new):
+            logger.info("Slippage summary unchanged for journey=%s, not rewritten", journey)
+            return
+        existing = existing.loc[~key_mask]
+    combined = pd.concat([existing, new], ignore_index=True)
+    _write_csv_atomic(combined, summary_path)
 
 
 def compute_mtm_nav(positions: pd.DataFrame, fills: pd.DataFrame, fill_prices: pd.Series) -> float:
@@ -407,7 +472,7 @@ def main() -> None:
     fills.to_csv(fills_path, index=False)
     logger.info("Fills written to %s", fills_path)
 
-    append_slippage_summary(fills, cfg)
+    append_slippage_summary(fills, cfg, journey=args.journey)
     logger.info("Slippage summary updated")
 
     if not positions.empty:

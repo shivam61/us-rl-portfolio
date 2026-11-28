@@ -554,7 +554,7 @@ def main():
     logger.info("Portfolio state saved to %s", CURRENT_STATE_FILE)
 
     # Append to audit trail (G.2)
-    append_decision(allocation, audit_path=_AUDIT_PATH)
+    append_decision(allocation, audit_path=_AUDIT_PATH, journey=args.journey)
 
     logger.info("G.1 complete in %.1fs", time.perf_counter() - t0)
     return 0
