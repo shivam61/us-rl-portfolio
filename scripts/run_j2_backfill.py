@@ -20,6 +20,10 @@ import pandas as pd
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS_DIR = Path(__file__).resolve().parent
 PYTHON = str(REPO_ROOT / ".venv" / "bin" / "python")
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from src.data.calendar import get_trading_calendar  # noqa: E402  (NYSE calendar)
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logger = logging.getLogger(__name__)
@@ -35,7 +39,7 @@ def main() -> None:
     args = parser.parse_args()
 
     end_date = args.end or pd.Timestamp.today().strftime("%Y-%m-%d")
-    trading_days = pd.bdate_range(args.start, end_date)
+    trading_days = get_trading_calendar(args.start, end_date)
     logger.info("Backfilling %s: %d trading days from %s to %s",
                 args.journey, len(trading_days), args.start, end_date)
 
