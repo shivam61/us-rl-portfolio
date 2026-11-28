@@ -1,6 +1,6 @@
 """Phase H.0 — Log Paper Trading Fills.
 
-Simulates T+1 fills using next-day open prices. Computes actual slippage in bps
+Simulates T+1 fills using next-day adj_close prices. Computes actual slippage in bps
 relative to the signal-day close, updates the running positions snapshot, and
 appends to the cumulative slippage summary.
 
@@ -26,7 +26,7 @@ portfolio_weight, target_weight, weight_drift_pp
 
 Usage
 -----
-# Simulate fills for a given signal date (next-day open used as fill price):
+# Simulate fills for a given signal date (next-day adj_close used as fill price):
     .venv/bin/python scripts/log_paper_fills.py --signal-date 2026-05-10
 
 # Use a specific fill date (defaults to signal_date + 1 business day):

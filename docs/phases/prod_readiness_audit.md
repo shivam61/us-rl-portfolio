@@ -114,7 +114,7 @@ All runs at 10 bps, one-day lag, adjusted closes (`runs_pa/q1_q2_repro.py`, `q1b
 | m2 | MINOR | Fill docstring says open, code uses adj_close | `log_paper_fills.py:85-88` | Fix docstring | 0.25 | yes |
 | m3 | MINOR | Holidays in `bdate_range` | `run_j2_backfill.py:38` | NYSE calendar | 1 | yes |
 | m4 | MINOR | Silent fetch failures; NaN as zero return | BK, CTRA | Log; fail if a held name lacks prices | 1 | yes |
-| m5 | MINOR | Docs named in brief missing (`rl_shadow_mode.md`, `rl_consolidation_notes.md`); experiments doc has no sec. 12 or 23 | repo search | Restore or correct references | 0.5 | yes |
+| m5 | MINOR | Docs named in brief missing (`rl_shadow_mode.md`, `rl_consolidation_notes.md`); experiments doc has no sec. 12 or 23 | repo search | Restore or correct references | 0.5 | yes | tracker sections 12 and 23 exist; audit claim was wrong
 
 Parallel: B1, B3, B5, B6, M2-M4, M6-M9, m1-m5. Sequential: B2 (owner), then B3 re-run, then B4, then go/no-go.
 
