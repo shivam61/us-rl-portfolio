@@ -3,9 +3,10 @@
 Each allocation run appends one record to data/audit/decisions.parquet.
 Records are never modified in-place — this is a write-once log.
 
-Schema (one row per run)
+Schema (one row per journey and as_of_date; upserted, never duplicated)
 ------------------------
-as_of_date          : datetime64[ns]
+journey             : str  (journey ID, e.g. "j2"; part of the upsert key)
+as_of_date          : datetime64[ns]  (part of the upsert key)
 run_timestamp       : datetime64[ns] (UTC)
 mode                : str  ("rl_e7" | "b5_only")
 is_rebalance        : bool
@@ -27,6 +28,8 @@ override_note       : str
 """
 import json
 import logging
+import os
+import shutil
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -41,29 +44,78 @@ AUDIT_FILE  = AUDIT_DIR / "decisions.parquet"
 
 _STATE_COLS = [f"state_{i}" for i in range(42)]
 
+# The only journey in use. Used to tag legacy rows (no journey column) on migration.
+DEFAULT_JOURNEY = "j2"
+# Excluded from the identity check: a re-run of the same decision differs only here.
+_NON_IDENTITY_COLS = ("run_timestamp",)
+
+
+def _write_parquet_atomic(df: pd.DataFrame, path: Path) -> None:
+    tmp = path.with_name(path.name + ".tmp")
+    df.to_parquet(tmp, index=False)
+    os.replace(tmp, path)
+
+
+def migrate_add_journey(
+    path: Path,
+    journey: str = DEFAULT_JOURNEY,
+    now: datetime | None = None,
+) -> Path | None:
+    """Tag a legacy audit file (no ``journey`` column) with ``journey``, once.
+
+    The original file is copied to ``<name>.bak_<UTC timestamp>`` before the
+    rewrite. Files that already have a journey column, or do not exist, are
+    left untouched.
+
+    Returns:
+        Path of the backup file if a migration ran, else None.
+    """
+    path = Path(path)
+    if not path.exists():
+        return None
+    df = pd.read_parquet(path)
+    if "journey" in df.columns:
+        return None
+    stamp = (now or datetime.now(timezone.utc)).strftime("%Y%m%dT%H%M%SZ")
+    backup = path.with_name(f"{path.name}.bak_{stamp}")
+    shutil.copy2(path, backup)
+    df.insert(0, "journey", journey)
+    _write_parquet_atomic(df, path)
+    logger.info("Migrated %s: backup at %s, journey=%s on %d rows",
+                path, backup, journey, len(df))
+    return backup
+
 
 def append_decision(
     allocation: dict,
     override_flag: bool = False,
     override_note: str = "",
     audit_path: Path | None = None,
+    journey: str = DEFAULT_JOURNEY,
 ) -> None:
-    """Append one allocation decision record to the audit log.
+    """Record one allocation decision, upserting on (journey, as_of_date).
+
+    If a row for the same journey and as_of_date exists with identical content
+    (run_timestamp excluded), the file is not rewritten. If it exists with
+    different content, that row is replaced. Otherwise a row is appended.
 
     Args:
         allocation:   Output dict from compute_allocation in run_prod_signal.py.
         override_flag: True if any constraint was manually overridden this run.
         override_note: Human-readable description of any override.
         audit_path:   Override the default AUDIT_FILE path (for journey namespacing).
+        journey:      Journey ID written to the ``journey`` column.
     """
     target_file = Path(audit_path) if audit_path else AUDIT_FILE
     target_file.parent.mkdir(parents=True, exist_ok=True)
+    migrate_add_journey(target_file)
 
     rl_action = list(allocation.get("rl_raw_action") or [])
     rl_action = (rl_action + [np.nan] * 3)[:3]
     rl_state  = allocation.get("rl_state_vector", [np.nan] * 42)
 
     row: dict = {
+        "journey":            str(journey),
         "as_of_date":         pd.Timestamp(allocation["as_of_date"]),
         "run_timestamp":      pd.Timestamp(datetime.now(timezone.utc)),
         "mode":               allocation["mode"],
@@ -89,15 +141,33 @@ def append_decision(
 
     new_row = pd.DataFrame([row])
 
-    if target_file.exists():
-        existing = pd.read_parquet(target_file)
-        combined = pd.concat([existing, new_row], ignore_index=True)
-    else:
-        combined = new_row
+    if not target_file.exists():
+        _write_parquet_atomic(new_row, target_file)
+        logger.info("Audit record written: journey=%s as_of=%s mode=%s is_rebalance=%s",
+                    journey, allocation["as_of_date"], allocation["mode"],
+                    allocation["is_rebalance"])
+        return
 
-    combined.to_parquet(target_file, index=False)
-    logger.info("Audit record appended: as_of=%s mode=%s is_rebalance=%s",
-                allocation["as_of_date"], allocation["mode"], allocation["is_rebalance"])
+    existing = pd.read_parquet(target_file)
+    key_mask = (existing["journey"] == row["journey"]) & \
+               (existing["as_of_date"] == row["as_of_date"])
+    if key_mask.any():
+        identity_cols = [c for c in new_row.columns if c not in _NON_IDENTITY_COLS]
+        old = existing.loc[key_mask, identity_cols].reset_index(drop=True)
+        new = new_row[identity_cols].reset_index(drop=True)
+        if len(old) == 1 and old.equals(new):
+            logger.info("Audit record unchanged, not rewritten: journey=%s as_of=%s",
+                        journey, allocation["as_of_date"])
+            return
+        logger.info("Audit record replaced: journey=%s as_of=%s", journey, allocation["as_of_date"])
+        existing = existing.loc[~key_mask]
+    else:
+        logger.info("Audit record appended: journey=%s as_of=%s mode=%s is_rebalance=%s",
+                    journey, allocation["as_of_date"], allocation["mode"],
+                    allocation["is_rebalance"])
+
+    combined = pd.concat([existing, new_row], ignore_index=True)
+    _write_parquet_atomic(combined, target_file)
 
 
 def query_decisions(
