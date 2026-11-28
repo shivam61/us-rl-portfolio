@@ -1,11 +1,16 @@
 """Track A driver: B.5+B.4 gate book and picks-only book on one universe config.
 
 Reuses the committed gate functions unchanged (scripts/run_phase_b5_final_gate.py). Only the universe,
-base config (cache_dir) and the evaluation end are passed in. Writes JSON/CSV under runs_trackA/out/<label>/.
+base config (cache_dir) and the evaluation end are passed in. Writes JSON under runs_phase2/out/<label>/ (--out-root).
+
+Phase 2 (selection_improvement_plan.md section 4): the volatility rank pool is restricted to
+point-in-time members (pit_rank, default on), data is truncated at END before any computation
+(load_inputs data_end), and every evaluation date is checked with assert_not_sealed.
 
 Usage (worktree root):
-    .venv/bin/python -I runs_trackA/run_book.py --label control --base runs_trackA/base_control.yaml \
+    .venv/bin/python -I scripts/run_trackA_book.py --label control_pit --base runs_phase2/base_control.yaml \
         --universe config/universes/sp500.yaml
+    add --no-pit-rank to reproduce the pre-Phase-2 score; --keep-non-stock-in-pool for the F1-only ablation.
 """
 import argparse
 import json
@@ -24,6 +29,7 @@ from run_phase_a7_trend_overlay import TREND_ASSETS, load_inputs  # noqa: E402
 from run_phase_b2_turnover_control import build_vol_path_fast  # noqa: E402
 from run_phase_b3_exposure_control import rolling_beta_matrix  # noqa: E402
 from run_phase_b4_risk_engine import build_stress_series  # noqa: E402
+from src.data.guards import assert_not_sealed  # noqa: E402
 from src.reporting.metrics import calculate_metrics  # noqa: E402
 
 END = pd.Timestamp("2026-04-24")  # sealed window starts 2026-05-01; never evaluate past this
@@ -126,15 +132,32 @@ def beta_book(executable: pd.DataFrame, beta_frame: pd.DataFrame) -> tuple[pd.Se
     return book, n_held_total, n_nan
 
 
-def run(label: str, base: str, universe: str, out_dir: Path) -> dict:
+def run(
+    label: str,
+    base: str,
+    universe: str,
+    out_dir: Path,
+    pit_rank: bool = True,
+    exclude_non_stock_from_pool: bool = True,
+) -> dict:
     out_dir.mkdir(parents=True, exist_ok=True)
-    inputs = load_inputs(base, universe, TREND_ASSETS)
+    inputs = load_inputs(
+        base,
+        universe,
+        TREND_ASSETS,
+        pit_rank=pit_rank,
+        data_end=str(END.date()),
+        exclude_non_stock_from_pool=exclude_non_stock_from_pool,
+    )
     prices = inputs["prices"]
     validation_end = min(END, prices.index.max())
     dates = prices.index[(prices.index <= validation_end)]
+    assert_not_sealed(prices.index)
+    assert_not_sealed(dates)
     bench = inputs["universe_config"].benchmark
     spy_net = prices[bench].pct_change().reindex(dates).fillna(0.0)
-    res = {"label": label, "universe": universe, "n_tickers": len(inputs["universe_config"].tickers),
+    res = {"label": label, "universe": universe, "pit_rank": pit_rank,
+           "exclude_non_stock_from_pool": exclude_non_stock_from_pool, "n_tickers": len(inputs["universe_config"].tickers),
            "n_price_cols": int(prices.shape[1]), "validation_end": str(validation_end.date()),
            "last_price_date_loaded": str(prices.index.max().date())}
 
@@ -142,6 +165,7 @@ def run(label: str, base: str, universe: str, out_dir: Path) -> dict:
     beta_frame = rolling_beta_matrix(prices, bench)
     stress = build_stress_series(inputs)
     constrained, diagnostics, control_dates = g.build_promoted_weights(inputs, validation_end, beta_frame, stress)
+    assert_not_sealed(pd.DatetimeIndex(control_dates))
     cons = constrained.reindex(dates).ffill().fillna(0.0)
     res["b5b4_index_daily"] = bool(constrained.index.equals(constrained.index.normalize()) and len(constrained) > len(control_dates))
     names = pd.Series((cons.abs() > 1e-12).sum(axis=1), index=dates)
@@ -187,6 +211,7 @@ def run(label: str, base: str, universe: str, out_dir: Path) -> dict:
 
     # ---- picks only: vol top-20 equal weight, fully invested (run_pit_corrected convention) ----
     sel = build_vol_path_fast(inputs, None)["selected"]
+    assert_not_sealed(pd.DatetimeIndex(list(sel.keys())))
     wrows = {}
     for d, held in sel.items():
         if d > validation_end or not held:
@@ -232,8 +257,18 @@ def main() -> None:
     ap.add_argument("--label", required=True)
     ap.add_argument("--base", required=True)
     ap.add_argument("--universe", required=True)
+    ap.add_argument("--out-root", default="runs_phase2/out")
+    ap.add_argument("--no-pit-rank", action="store_true", help="rank over every panel column (pre-Phase-2 score)")
+    ap.add_argument("--keep-non-stock-in-pool", action="store_true", help="ablation: ETF/VIX columns stay in the rank pool")
     a = ap.parse_args()
-    run(a.label, a.base, a.universe, ROOT / "runs_trackA" / "out" / a.label)
+    run(
+        a.label,
+        a.base,
+        a.universe,
+        ROOT / a.out_root / a.label,
+        pit_rank=not a.no_pit_rank,
+        exclude_non_stock_from_pool=not a.keep_non_stock_in_pool,
+    )
 
 
 if __name__ == "__main__":

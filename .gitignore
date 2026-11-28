@@ -1,5 +1,5 @@
 .venv/
-data/
+/data/
 __pycache__/
 */__pycache__/*
 .pytest_cache/
@@ -10,3 +10,4 @@ __pycache__/
 runs_ingest/
 runs_final/
 runs_trackA/
+runs_phase2/
