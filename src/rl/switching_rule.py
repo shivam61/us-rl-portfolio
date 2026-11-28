@@ -66,10 +66,17 @@ class SwitchingRuleEngine:
         b5_sharpe_ref: float = 1.296,
         b5_maxdd_ref: float = -0.2448,
         rolling_window: int = 63,
+        allow_rl: bool = True,
     ):
+        """
+        allow_rl=False is the production mode lock (WP1): evaluate() never returns
+        "rl_e7", whatever the mode, triggers or manual override. Research and
+        backtest callers keep the default (True) and get the unchanged behaviour.
+        """
         self.b5_sharpe_ref = b5_sharpe_ref
         self.b5_maxdd_ref = b5_maxdd_ref
         self.rolling_window = rolling_window
+        self.allow_rl = allow_rl
 
     def evaluate(
         self,
@@ -83,6 +90,27 @@ class SwitchingRuleEngine:
         """
         Evaluate switching rule and return (new_mode, reason).
 
+        When allow_rl is False the returned mode is never "rl_e7".
+        See _evaluate for the argument documentation.
+        """
+        new_mode, reason = self._evaluate(
+            audit_df, drift_flags_df, mode, manual_override, nav_b5_backtest, nav_rl_backtest
+        )
+        if not self.allow_rl and new_mode == "rl_e7":
+            logger.warning("Mode lock: blocking rl_e7 (%s); staying in b5_only", reason)
+            return "b5_only", f"rl_blocked_by_mode_lock: {reason}"
+        return new_mode, reason
+
+    def _evaluate(
+        self,
+        audit_df: pd.DataFrame,
+        drift_flags_df: pd.DataFrame,
+        mode: str,
+        manual_override: Optional[str],
+        nav_b5_backtest: Optional[pd.Series],
+        nav_rl_backtest: Optional[pd.Series],
+    ) -> tuple[str, str]:
+        """
         Args:
             audit_df: Historical allocation decisions (columns: as_of_date, nav, equity_frac, ...)
             drift_flags_df: Flag history (columns: as_of_date, flag_sharpe_degradation, ...)
