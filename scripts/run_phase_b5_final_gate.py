@@ -139,8 +139,10 @@ def build_promoted_weights(
     validation_end: pd.Timestamp,
     beta_frame: pd.DataFrame,
     stress_series: pd.Series,
+    live_end: pd.Timestamp | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame, list[pd.Timestamp]]:
-    base_weights = build_b2_candidate(inputs, validation_end)
+    # live_end=None keeps the research clip at validation_end (gate numbers unchanged).
+    base_weights = build_b2_candidate(inputs, validation_end, live_end=live_end)
     target_turnover = base_weights.diff().abs().sum(axis=1)
     if not base_weights.empty:
         target_turnover.iloc[0] = base_weights.iloc[0].abs().sum()
