@@ -212,8 +212,19 @@ def apply_exposure_constraints(
     return pd.DataFrame(rows).fillna(0.0), pd.DataFrame(diagnostics)
 
 
-def build_b2_candidate(inputs: dict, validation_end: pd.Timestamp) -> pd.DataFrame:
-    dates = clipped_evaluation_dates(inputs, validation_end)
+def build_b2_candidate(
+    inputs: dict,
+    validation_end: pd.Timestamp,
+    live_end: pd.Timestamp | None = None,
+) -> pd.DataFrame:
+    """Build the B.2 candidate weights.
+
+    Research (gate) callers pass only ``validation_end`` and get the clipped research
+    window, unchanged. The live path passes ``live_end`` (the as-of date) so the
+    weights reach the last available date instead of the research clip.
+    """
+    end = validation_end if live_end is None else live_end
+    dates = clipped_evaluation_dates(inputs, end)
     trend_path = build_trend_weight_paths(inputs, target_vol=0.10, gross_cap=1.5, vol_window=63)[TREND_NAME]
     base_stress = stress_frame(
         inputs["prices"],
@@ -227,7 +238,7 @@ def build_b2_candidate(inputs: dict, validation_end: pd.Timestamp) -> pd.DataFra
         trend_path,
         stress,
     )
-    signal_dates = signal_dates_for_frequency(inputs, raw, validation_end, "every_2_rebalances")
+    signal_dates = signal_dates_for_frequency(inputs, raw, end, "every_2_rebalances")
     return apply_execution_controls(raw, signal_dates, trade_threshold=0.0, partial_rebalance=1.0)
 
 

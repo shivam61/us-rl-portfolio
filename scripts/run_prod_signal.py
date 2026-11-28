@@ -422,7 +422,7 @@ def main():
     logger.info("Building B.5 weights …")
     from run_phase_b5_final_gate import build_promoted_weights
     b5_weights_df, _diag, _ctrl = build_promoted_weights(
-        inputs, validation_end, beta_frame, stress_series
+        inputs, validation_end, beta_frame, stress_series, live_end=as_of_date
     )
     logger.info("B.5 built in %.1fs", time.perf_counter() - t0)
 
