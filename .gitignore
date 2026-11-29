@@ -7,3 +7,6 @@ __pycache__/
 .claude/*
 !.claude/settings.json
 !.claude/skills/
+
+# SPY + cash validation outputs (scratch and data)
+runs_spycash/
