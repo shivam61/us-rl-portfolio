@@ -1,6 +1,6 @@
 # Plan (rev 2): is stock selection worth improving? Controls first
 
-Status: PLAN rev 2 (2026-11-28), not executed. Rev 1 was reviewed by six EGM reviewers (design, zoom-out, implementation readiness, codebase details, inventive catalyst, comprehension); this revision folds in their findings. Evidence: tracker sections 25, 33, 34.
+Status: CLOSED 2026-11-29 (owner decision, tracker section 36). Phase 3 cancelled; Phases 1-2 results are in tracker section 35. Kept for the record. Original text: PLAN rev 2 (2026-11-28), not executed. Rev 1 was reviewed by six EGM reviewers (design, zoom-out, implementation readiness, codebase details, inventive catalyst, comprehension); this revision folds in their findings. Evidence: tracker sections 25, 33, 34.
 
 ## 0. Terms (for a new reader)
 
