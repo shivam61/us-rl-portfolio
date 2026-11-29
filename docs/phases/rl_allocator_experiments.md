@@ -680,3 +680,27 @@ Caveats: the random null redraws names every date (near-full turnover) while the
 ## 36. Decision: stop B.5 selection programme; validate SPY + cash before any move (2026-11-29)
 
 Owner decision: (1) stop the B.5 stock-selection improvement programme (Phase 3 candidates cancelled; rev 2 plan superseded for Phase 3); (2) preserve the existing production system unchanged: no merge of the Phase 1 or Phase 2 experiment branches and no change to B.5, B.4, the equity-only mix, RL shadow or production configs; (3) move toward a simpler SPY + cash strategy only after a final validation. Validation plan: docs/phases/spy_cash_validation_plan.md (candidates V0-V3, gates, independent replication). Basis: section 35 (book equals about 56% SPY plus cash; selection adds no measurable value on the holdout).
+
+## 37. SPY + cash final validation (2026-11-29)
+
+Plan: docs/phases/spy_cash_validation_plan.md. Primary: branch worktree-agent-a554d0a6b28e69cca (0ce5832; src/eval/spycash.py, scripts/run_spycash_validation.py; 23 tests). Independent replication from the spec alone: worktree-agent-a69e9d268cbfbde53 (3f15fac). SPY 1993-01-29..2026-04-24 (yfinance; cache overlap max level diff 1.18e-6, a rounding-scale miss of the 1e-6 check); cash 0% and ^IRX T-bill (FRED unreachable). Sealed window not used. Note: the repo cache data/raw/SPY.parquet holds rows to 2026-11-24 (sealed window); both agents cut at 2026-04-24.
+
+Replication (gate 6): base scenario (fill at close t+1, earns from t+2) differs from the replication (exposure earns day t+1) by up to 1.0 CAGR point for V3 on 2008-2018 and 0.08 Sharpe; with the primary's delay0 scenario, which matches the replication's timing, all candidates agree within 0.03 CAGR points and 0.002 Sharpe on the holdout and 2008-2018 (V3 full period 0.26 points, from the different start date 1993-11-30 vs 1993-01-29). Cause: the plan said "filled at close t+1", read two ways. The result is therefore time-convention sensitive for the trend filter: V3 2008-2018 CAGR 8.1% (earns from t+2) vs 9.1% (earns from t+1).
+
+Primary (10 bps, CAGR / Sharpe CAGR-over-vol / MaxDD):
+| | Full 1993- | 2008-2018 | Holdout 2019- |
+|---|---|---|---|
+| SPY | 10.7 / 0.58 / -55.2 | 7.2 / 0.36 / -52.3 | 17.2 / 0.88 / -33.7 |
+| V1 e=0.56 | 6.2 / 0.60 / -34.5 | 4.5 / 0.40 / -32.2 | 9.7 / 0.90 / -20.1 |
+| V2 vol target | 7.4 / 0.68 / -28.9 | 6.2 / 0.57 / -19.4 | 9.2 / 0.76 / -24.2 |
+| V3 trend 200d | 9.8 / 0.75 / -25.3 | 8.1 / 0.63 / -20.7 | 11.0 / 0.83 / -25.3 |
+| Book B.5+B.4 (quoted, survivorship-reduced) | n/a | 5.9 / 0.49 / -20.6 | 9.1 / 0.74 / -21.0 |
+MaxDD 2000-2002 / 2008-2009: SPY -47.5 / -52.3; V1 e=0.56 -29.6 / -32.2; V2 -28.9 / -19.4; V3 -21.1 / -16.5. V1 frontier (holdout CAGR, holdout MaxDD): e=0.40 6.9%, -14.6; 0.50 8.7%, -18.0; 0.56 9.7%, -20.1; 0.60 10.4%, -21.4; 0.70 12.1%, -24.6; 0.80 13.9%, -27.4. T-bill cash lifts V1 e=0.56 holdout to 11.0% (Sharpe 1.01). Costs to 50 bps and a 2-day delay move results by under 1 point (V3 most). Bootstrap (monthly, 6-month blocks): no Sharpe difference vs SPY is significant (V1 holdout +0.004, SE 0.026; V2 -0.16, SE 0.19; V3 -0.14, SE 0.22); CAGR gap V1 holdout -7.5 points (CI -12.7 to -2.3).
+
+Gates (plan section 6; gate 3 is the owner's, CAGR gap vs SPY full / holdout: V1 e=0.56 -4.5 / -7.5, V2 -3.4 / -8.0, V3 -1.0 / -6.2):
+- G1 (MaxDD at least 10 points shallower than SPY, full and holdout): V1 e=0.40-0.60 PASS; V1 0.70 and 0.80 FAIL; V2 FAIL on the holdout by 0.5 point (9.5 shallower); V3 FAIL on the holdout (8.4 shallower; 9.96 under the replication's timing).
+- G2 (Sharpe vs SPY within one SE and vs the book, holdout and 2008-2018): V1 FAIL on 2008-2018 (0.40 vs book 0.49); V2 and V3 PASS.
+- G5 (shallower than SPY in at least 3 of 4 sub-periods): V1 4/4, V2 4/4, V3 3/4, all PASS.
+- G4 stress: no candidate passes G1, G2 and G5 together, so the stress pass is empty.
+Outcome per plan section 8: no candidate passes gates 1, 2 and 5; the existing system is kept on this evidence. Near misses: V2 and V3 each fail only G1 on the holdout by 0.5 and 1.6 points; V1 fails only G2 against the book's survivorship-reduced 2008-2018 Sharpe. Thresholds are not changed after seeing results.
+Caveats: book numbers are an upper bound (delisted names missing) and assume 0% cash, so the comparison is generous to the book on survivorship and unfair to SPY candidates on cash yield; the holdout is one reused history; SPY has no survivorship bias.
