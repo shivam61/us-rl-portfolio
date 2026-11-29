@@ -9,3 +9,9 @@ __pycache__/
 !.claude/skills/
 runs_ingest/
 runs_final/
+
+# SPY + cash validation outputs (scratch and data)
+runs_spycash/
+
+# Research experiment E1 outputs
+runs_E1/
