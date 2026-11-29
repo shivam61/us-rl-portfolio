@@ -9,3 +9,9 @@ __pycache__/
 !.claude/skills/
 runs_ingest/
 runs_final/
+
+# SPY + cash validation outputs (scratch and data)
+runs_spycash/
+
+# E3 MA window surface research outputs
+runs_E3/
