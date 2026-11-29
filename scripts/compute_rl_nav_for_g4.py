@@ -51,6 +51,9 @@ def main():
                         help="Path to RL checkpoint (defaults to production E.7)")
     parser.add_argument("--cost-bps", type=float, default=10.0,
                         help="Transaction cost in basis points")
+    parser.add_argument("--reports-dir", default=None,
+                        help="Directory for nav_rl_backtest.parquet (relative to repo). "
+                             "Default: data/switching, the G.4 input location.")
     args = parser.parse_args()
 
     t0 = time.perf_counter()
@@ -121,12 +124,16 @@ def main():
     )
 
     # Save to parquet
-    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    out_dir = OUTPUT_DIR if args.reports_dir is None else (
+        Path(args.reports_dir) if Path(args.reports_dir).is_absolute() else REPO_ROOT / args.reports_dir
+    )
+    out_file = out_dir / OUTPUT_FILE.name
+    out_dir.mkdir(parents=True, exist_ok=True)
     nav_df = nav_rl.reset_index()
     nav_df.columns = ["as_of_date", "nav"]
-    nav_df.to_parquet(OUTPUT_FILE, index=False)
+    nav_df.to_parquet(out_file, index=False)
 
-    logger.info("RL NAV saved to %s (%.1fs)", OUTPUT_FILE, time.perf_counter() - t0)
+    logger.info("RL NAV saved to %s (%.1fs)", out_file, time.perf_counter() - t0)
     logger.info("=" * 80)
     return 0
 

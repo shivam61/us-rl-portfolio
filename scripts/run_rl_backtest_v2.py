@@ -206,6 +206,53 @@ def run_noop_policy_v2(
     }
 
 
+def run_static_policy_v2(
+    inputs: dict,
+    b5_weights_df: pd.DataFrame,
+    sector_features_df: pd.DataFrame,
+    static_equity: float,
+    action_dim: int = 2,
+    rebalance_dates: list | None = None,
+    start: str = HOLDOUT_START,
+    end: str = HOLDOUT_END,
+    primary_cost_bps: float = B1_COST_BPS,
+) -> dict:
+    """Fixed equity share through the same env path as the RL policies (equity-only by default).
+
+    The raw action is the inverse of the env's own mapping (_targets_to_raw_action) for
+    equity=static_equity and cash=1-static_equity, so the env realises that split on every rebalance.
+    Achievable only for 0.5 <= static_equity <= 1.0 (cash is capped at 0.5 in the env).
+    """
+    if not (0.5 <= float(static_equity) <= 1.0):
+        raise ValueError(f"static_equity must be in [0.5, 1.0] (cash cap 0.5), got {static_equity}")
+    prev_dim = _env_mod.DEFAULT_ACTION_DIM
+    _env_mod.DEFAULT_ACTION_DIM = int(action_dim)
+    try:
+        env = PortfolioEnvV2(
+            inputs, b5_weights_df,
+            start_date=start, end_date=end,
+            rebalance_dates=rebalance_dates, cost_bps=0.0,
+            sector_features_df=sector_features_df,
+        )
+        static_action = _targets_to_raw_action(float(static_equity), 0.0, 1.0 - float(static_equity))
+
+        def action_fn(_obs):
+            return static_action
+
+        raw_ret, daily_to, eq_f, tr_f, ca_f = _run_env_policy_v2(env, action_fn, f"Static equity {static_equity:.2f}")
+    finally:
+        _env_mod.DEFAULT_ACTION_DIM = prev_dim
+    m = _cost_adjusted_metrics(raw_ret, daily_to, primary_cost_bps, start, end)
+    return {
+        "policy": f"Static equity {static_equity:.2f}",
+        "sharpe": m["sharpe"], "cagr": m["cagr"], "max_dd": m["max_dd"],
+        "avg_equity_frac": float(np.nanmean(eq_f)) if eq_f else np.nan,
+        "avg_trend_frac":  float(np.nanmean(tr_f)) if tr_f else np.nan,
+        "avg_cash_frac":   float(np.nanmean(ca_f)) if ca_f else np.nan,
+        "raw_returns": raw_ret, "daily_turnover": daily_to, "cost_sensitivity": _cost_sensitivity(raw_ret, daily_to),
+    }
+
+
 def run_random_policy_v2(
     inputs: dict,
     b5_weights_df: pd.DataFrame,
@@ -601,9 +648,13 @@ def main():
     parser.add_argument("--model-path", default="artifacts/models/rl_e_ppo_best.zip")
     parser.add_argument(
         "--policy",
-        choices=["all", "b5", "no_op", "random", "rule_based", "trained"],
+        choices=["all", "b5", "no_op", "random", "rule_based", "trained", "static"],
         default="all",
     )
+    parser.add_argument("--static-equity", type=float, default=0.75,
+                        help="--policy static: fixed equity share in [0.5, 1.0]; cash = 1 - equity.")
+    parser.add_argument("--static-action-dim", type=int, default=2, choices=[2, 3],
+                        help="--policy static: env action dim (2 = equity-only, the default).")
     parser.add_argument("--seeds", type=int, default=RANDOM_SEEDS)
     parser.add_argument(
         "--reports-dir", default="artifacts/reports",
@@ -639,6 +690,20 @@ def main():
     sector_features_df = pd.read_parquet(REPO_ROOT / "data" / "features" / "sector_features.parquet")
 
     primary_cost = B1_COST_BPS
+
+    if args.policy == "static":
+        logger.info("Running static equity %.2f (action dim %d) …", args.static_equity, args.static_action_dim)
+        r_static = run_static_policy_v2(
+            inputs, b5_weights_df, sector_features_df, args.static_equity, args.static_action_dim,
+            _ctrl, HOLDOUT_START, HOLDOUT_END, primary_cost,
+        )
+        pd.DataFrame([{k: r_static[k] for k in
+                       ("policy", "sharpe", "cagr", "max_dd", "avg_equity_frac", "avg_cash_frac")}]
+                     ).to_csv(reports_dir / "e6_static_policy.csv", index=False)
+        logger.info("Static: Sharpe=%.3f MaxDD=%.2f%% avg_equity=%.3f",
+                    r_static["sharpe"], r_static["max_dd"] * 100, r_static["avg_equity_frac"])
+        logger.info("Total time: %.1fs", time.perf_counter() - t0)
+        return
 
     # ── B.5 locked ──────────────────────────────────────────────────────
     logger.info("Running B.5 locked …")

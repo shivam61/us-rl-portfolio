@@ -27,8 +27,6 @@ from src.rl.exposure_mix import (  # noqa: E402
     is_equity_only,
 )
 
-REPO = Path(__file__).resolve().parents[1]
-
 
 # ---------------------------------------------------------------- finalize / mix invariants
 def test_finalize_sum_equals_share_for_random_actions_and_drops_non_tradables():
@@ -191,3 +189,38 @@ def test_3dim_overlay_to_cash_leak_is_current_behaviour():
     assert abs(stock_sum_after_prod_drop - 1.2) < 1e-9
     # Equity share requested by the 3-dim policy would be 1.2 + overlay; the held stock sum is 1.2.
     assert stock_sum_after_prod_drop < 1.2 + overlay - 1e-6
+
+
+# ---------------------------------------------------------------- backtest --policy static (tiny window)
+@pytest.mark.parametrize("share", [0.5, 0.7, 1.0])
+def test_static_policy_realises_requested_equity_share_every_step(monkeypatch, share):
+    import src.rl.environment_v2 as env_mod
+    import run_rl_backtest_v2 as bt
+    inputs, idx, stocks = _synthetic_inputs()
+    b5, rd = _b5_frame(idx, stocks)
+    res = bt.run_static_policy_v2(
+        inputs, b5, _empty_sector_features(), share, action_dim=2,
+        rebalance_dates=rd, start=str(idx[0].date()), end=str(idx[-1].date()),
+    )
+    assert res["policy"].startswith("Static equity")
+    assert abs(res["avg_equity_frac"] - share) < 1e-6
+    assert abs(res["avg_cash_frac"] - (1.0 - share)) < 1e-6
+    assert env_mod.DEFAULT_ACTION_DIM == 3  # module default restored after the run
+
+
+def test_static_policy_rejects_share_outside_cash_cap():
+    import run_rl_backtest_v2 as bt
+    inputs, idx, stocks = _synthetic_inputs()
+    b5, rd = _b5_frame(idx, stocks)
+    with pytest.raises(ValueError):
+        bt.run_static_policy_v2(inputs, b5, _empty_sector_features(), 0.4, rebalance_dates=rd,
+                                start=str(idx[0].date()), end=str(idx[-1].date()))
+
+
+def test_compute_rl_nav_exposes_reports_dir_flag():
+    import subprocess
+    out = subprocess.run(
+        [sys.executable, str(REPO / "scripts/compute_rl_nav_for_g4.py"), "--help"],
+        capture_output=True, text=True, timeout=120,
+    )
+    assert out.returncode == 0 and "--reports-dir" in out.stdout
