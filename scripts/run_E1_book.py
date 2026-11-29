@@ -73,21 +73,28 @@ def main() -> None:
     stored_holdout = 0.09113222061887338
     stored_2008 = 0.05888352642309069
     stored_full = 0.07186512585754867
+    # The series must reproduce the stored numbers under the repo's own metric (calculate_metrics on the
+    # NAV, which drops the first return of a window). E1 metrics use full-window compounding instead
+    # (as src/eval/spycash.py); the difference is reported, not used for the stored check.
+    from src.reporting.metrics import calculate_metrics  # noqa: E402
+
     repro = {}
     for name, (s, e), ref in [("holdout", ("2019-01-01", END), stored_holdout),
                               ("2008-2018", ("2008-01-01", "2018-12-31"), stored_2008),
                               ("full", ("2008-01-01", END), stored_full)]:
         sl = net10[(net10.index >= s) & (net10.index <= e)]
-        repro[name] = {"cagr": cagr(sl), "stored": ref, "abs_diff": abs(cagr(sl) - ref)}
+        repo_cagr = calculate_metrics((1 + sl).cumprod())["CAGR"]
+        repro[name] = {"repo_metric_cagr": repo_cagr, "stored": ref, "abs_diff": abs(repo_cagr - ref),
+                       "e1_full_window_cagr": cagr(sl)}
     checks["repro_vs_stored_result_json"] = repro
     for name, v in repro.items():
-        assert v["abs_diff"] < 5e-4, f"book does not reproduce stored {name} CAGR: {v}"
+        assert v["abs_diff"] < 1e-6, f"book does not reproduce stored {name} CAGR: {v}"
 
     # T-bill on the book's average cash share (1 - gross), approximation
-    irx_df = pd.read_parquet(IRX)
-    irx = irx_df["close"].astype(float)
-    irx.index = pd.to_datetime(irx.index)
-    irx = irx[irx.index <= END].sort_index()
+    from src.eval.spycash import assert_pre_cutoff, clean_price_frame  # noqa: E402
+
+    irx = clean_price_frame(pd.read_parquet(IRX), "close")
+    assert_pre_cutoff(irx.index)
     cash_daily = (irx.reindex(dates).ffill().bfill() / 100.0 / TRADING_DAYS).reindex(dates).fillna(0.0)
     cash_share = (1.0 - gross).clip(lower=0.0, upper=1.0)
     raw_tb = raw + cash_share * cash_daily

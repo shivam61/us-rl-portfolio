@@ -36,7 +36,10 @@ OUT = ROOT / "runs_E1"
 INP = OUT / "inputs"
 BOOK_CSV = OUT / "book" / "book_daily.csv"
 E_GRID = [0.4, 0.5, 0.56, 0.6, 0.7, 0.8]
-WIN = ["full", "2008-2018", "holdout", "3y"]
+WIN = ["full", "2008-2026", "2008-2018", "holdout", "3y"]
+# The book's daily series starts in 2008 (its own tracker "full" window is 2008-2026), so the book has
+# no 1993-2026 numbers; 2008-2026 is the like-for-like window for every candidate.
+BOOK_WIN = ["2008-2026", "2008-2018", "holdout", "3y"]
 COST_BPS = 10.0
 LOG: list[str] = []
 
@@ -101,6 +104,8 @@ def metrics(net: pd.Series, cash: pd.Series | None) -> dict:
 
 
 def window_net(s: pd.Series, w: str) -> pd.Series:
+    if w == "2008-2026":
+        return s.loc[pd.Timestamp("2008-01-01"): CUTOFF]
     return window_slice(s, w)
 
 
@@ -163,9 +168,9 @@ def main() -> None:
                 cash = None if cy_series is None else window_net(cy_series, w)
                 rows.append({"delay": delay, "cash": cash_kind, "candidate": name, "window": w,
                              **metrics(net, cash)})
-        if book is not None:
+        if book is not None and delay == 1:
             col = "net_zero" if cash_kind == "zero" else "net_tbill"
-            for w in WIN:
+            for w in BOOK_WIN:
                 net = window_net(book[col], w)
                 cash = None if cy_series is None else window_net(cy_series, w)
                 rows.append({"delay": 1, "cash": cash_kind, "candidate": "BOOK B.5+B.4",
@@ -188,17 +193,20 @@ def main() -> None:
             spy = sub[sub.candidate == "SPY"].set_index("window")
             for name in sub.candidate.unique():
                 c = sub[sub.candidate == name].set_index("window")
+
+                def gap(w: str) -> float:
+                    return float(c.loc[w, "cagr"] - spy.loc[w, "cagr"]) if w in c.index else float("nan")
+
                 gap_rows.append({"delay": delay, "cash": cash_kind, "candidate": name,
-                                 "cagr_gap_full": c.loc["full", "cagr"] - spy.loc["full", "cagr"],
-                                 "cagr_gap_holdout": c.loc["holdout", "cagr"] - spy.loc["holdout", "cagr"],
-                                 "cagr_gap_2008_2018": c.loc["2008-2018", "cagr"] - spy.loc["2008-2018", "cagr"],
-                                 "cagr_gap_3y": c.loc["3y", "cagr"] - spy.loc["3y", "cagr"]})
+                                 "cagr_gap_full": gap("full"), "cagr_gap_2008_2026": gap("2008-2026"),
+                                 "cagr_gap_holdout": gap("holdout"), "cagr_gap_2008_2018": gap("2008-2018"),
+                                 "cagr_gap_3y": gap("3y")})
     gaps = pd.DataFrame(gap_rows)
     gaps.to_csv(OUT / "gap_to_spy.csv", index=False, float_format="%.5f")
 
     # ---------------- rankings: order by metric; flips vs SPY and vs book (delay 1)
     rank_rows = []
-    for w in ["full", "2008-2018", "holdout", "3y"]:
+    for w in WIN:
         for metric in ["sharpe", "sharpe_xs", "calmar", "cagr"]:
             for cash_kind in ["zero", "tbill"]:
                 sub = head[(head.cash == cash_kind) & (head.window == w)].set_index("candidate")
@@ -211,11 +219,13 @@ def main() -> None:
 
     # flip detection: for each (window, metric, candidate), sign of (cand - SPY) and (cand - BOOK)
     flips = []
-    for w in ["full", "2008-2018", "holdout", "3y"]:
+    for w in WIN:
         for metric in ["sharpe", "sharpe_xs", "calmar", "cagr"]:
             piv = head[head.window == w].pivot_table(index="candidate", columns="cash", values=metric)
             ref_names = ["SPY"] + (["BOOK B.5+B.4"] if book is not None else [])
             for ref in ref_names:
+                if ref not in piv.index:
+                    continue
                 for name in piv.index:
                     if name == ref:
                         continue
