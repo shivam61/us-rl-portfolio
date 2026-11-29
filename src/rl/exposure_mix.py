@@ -123,8 +123,10 @@ def is_equity_only(action_space_or_dim) -> bool:
     """
     if isinstance(action_space_or_dim, (int, np.integer)):
         dim = int(action_space_or_dim)
-    else:
+    elif hasattr(action_space_or_dim, "shape"):
         dim = int(tuple(action_space_or_dim.shape)[0])
+    else:
+        dim = int(tuple(action_space_or_dim)[0])
     return dim == 2
 
 
