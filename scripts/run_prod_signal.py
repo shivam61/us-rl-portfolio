@@ -73,7 +73,12 @@ from run_phase_b4_risk_engine import (
     B4Variant, _NON_BENCHMARK_TREND, apply_b4_constraints, build_stress_series,
 )
 from src.rl.environment_v2 import _initial_trend_frac
-from src.rl.exposure_mix import apply_exposure_mix, finalize_equity_only
+from src.rl.exposure_mix import (
+    apply_exposure_mix,
+    equity_only_fallback_weights,
+    finalize_equity_only,
+    is_equity_only,
+)
 from src.rl.state_builder_v2 import build_state_v2
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -253,7 +258,8 @@ def compute_allocation(
     elif model is not None:
         raw_action_arr, _ = model.predict(rl_state, deterministic=True)
         raw_action = [float(x) for x in raw_action_arr]
-        _, exposure_info = apply_exposure_mix(b5_snap, _TREND_TICKERS, np.array(raw_action_arr))
+        # Single mix per rebalance: reused below for the weights (same b5_snap, same action).
+        mix_weights, exposure_info = apply_exposure_mix(b5_snap, _TREND_TICKERS, np.array(raw_action_arr))
         equity_frac = exposure_info["equity_frac"]
         trend_frac  = exposure_info["trend_frac"]
         cash_frac   = exposure_info["cash_frac"]
@@ -306,19 +312,19 @@ def compute_allocation(
         trend_frac  = portfolio_state["trend_frac"]
         cash_frac   = portfolio_state["cash_frac"]
 
-    equity_only = model is not None and int(model.action_space.shape[0]) == 2
+    equity_only = model is not None and is_equity_only(model.action_space)
     carried_weights = portfolio_state.get("last_weights")
 
     # Apply exposure mix to get combined weights (only on rebalance or first run)
     if rebalance and mode == "rl_e7" and raw_action is not None:
-        action_arr = np.array(raw_action, dtype=float)
-        mixed_weights, _mix_info = apply_exposure_mix(b5_snap, _TREND_TICKERS, action_arr)
+        # mix_weights was computed once above from the same b5_snap and raw action.
+        mixed_weights = mix_weights
         # Apply B.4 constraints as hard floor
         single_row   = pd.DataFrame([mixed_weights], index=[as_of_date])
         beta_slice   = beta_frame.reindex(index=[as_of_date]).fillna(0.0)
         if equity_only:
             # 2-sleeve policy: the agent's equity share IS the portfolio; no beta band, no SPY overlay.
-            final_weights = finalize_equity_only(mixed_weights, _mix_info["equity_frac"])
+            final_weights = finalize_equity_only(mixed_weights, exposure_info["equity_frac"])
             carried_weights = final_weights.to_dict()
         elif not beta_slice.empty and beta_slice.abs().sum().sum() > 1e-12:
             constrained, _ = apply_b4_constraints(
@@ -332,6 +338,11 @@ def compute_allocation(
         # Between rebalances hold the agent's last weights (as the training env does), do not snap to B.5.
         final_weights = pd.Series(portfolio_state["last_weights"], dtype=float)
         carried_weights = portfolio_state["last_weights"]
+    elif equity_only and mode == "rl_e7":
+        # No saved agent state (first run / reset): finalize the B.5 book to the state's equity share,
+        # so the equity-only invariant holds on this path too. Only reached on the 2-dim path.
+        final_weights = equity_only_fallback_weights(b5_snap, equity_frac)
+        carried_weights = final_weights.to_dict()
     else:
         final_weights = b5_snap
 
