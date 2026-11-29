@@ -134,6 +134,10 @@ def main():
         "--action-dim", type=int, default=3, choices=[2, 3],
         help="3 = legacy [equity, trend, cash]; 2 = equity-only [equity, cash] (agent splits whole book).",
     )
+    parser.add_argument(
+        "--ent-coef", type=float, default=0.0,
+        help="PPO entropy coefficient. Default 0.0 (SB3 default, the value all earlier runs used).",
+    )
     args = parser.parse_args()
     import src.rl.environment_v2 as _env_mod
     _env_mod.DEFAULT_ACTION_DIM = args.action_dim
@@ -197,6 +201,7 @@ def main():
         n_epochs=N_EPOCHS,
         policy_kwargs={"net_arch": NET_ARCH},
         seed=SEED,
+        ent_coef=args.ent_coef,
         verbose=0,
     )
 
