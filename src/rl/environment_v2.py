@@ -37,7 +37,7 @@ from run_phase_b4_risk_engine import (  # noqa: E402
 from run_phase_b3_exposure_control import rolling_beta_matrix  # noqa: E402
 
 from src.rl.state_builder_v2 import OBS_DIM, build_state_v2
-from src.rl.exposure_mix import apply_exposure_mix, finalize_equity_only
+from src.rl.exposure_mix import apply_exposure_mix, finalize_equity_only, is_equity_only
 from src.rl.reward_v2 import compute_reward_v2
 
 _B5_VARIANT = B4Variant(
@@ -214,7 +214,7 @@ class PortfolioEnvV2(gym.Env):
         )
 
         # --- Apply B.4 constraints as hard floor (non-negotiable) ---
-        if self.action_dim == 2:
+        if is_equity_only(self.action_space):
             # Equity-only: the agent's equity share IS the portfolio (no beta band, no SPY overlay).
             mixed_constrained = finalize_equity_only(mixed_weights, exposure_info["equity_frac"])
         else:

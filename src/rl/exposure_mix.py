@@ -103,13 +103,29 @@ def apply_two_sleeve_mix(
     eq, ca = project_two_sleeve(float(raw_action[0]), float(raw_action[1]))
     trend_set = set(trend_tickers)
     result = pd.Series(0.0, index=b5_weights.index)
-    stock_slice = b5_weights[[t for t in b5_weights.index if t not in trend_set]]
+    # Non-tradable names (SPY/TLT/GLD/UUP) must not take a share of the equity sleeve: finalize drops
+    # them, so any share they absorbed would silently become cash.
+    stock_slice = b5_weights[[t for t in b5_weights.index
+                              if t not in trend_set and t not in NON_TRADABLE_ASSETS]]
     stock_total = float(stock_slice.abs().sum())
     if stock_total > 1e-12:
         result[stock_slice.index] = stock_slice * (eq / stock_total)
     info = {"equity_frac": float(eq), "trend_frac": 0.0, "cash_frac": float(ca),
             "gross": float(result.abs().sum())}
     return result, info
+
+
+def is_equity_only(action_space_or_dim) -> bool:
+    """True for the 2-dim equity-only [equity, cash] policy.
+
+    Accepts an int action dim, a gym space, or anything with a ``shape`` tuple. The single
+    source of this decision for both the training env and production signal generation.
+    """
+    if isinstance(action_space_or_dim, (int, np.integer)):
+        dim = int(action_space_or_dim)
+    else:
+        dim = int(tuple(action_space_or_dim.shape)[0])
+    return dim == 2
 
 
 def apply_exposure_mix(
@@ -192,3 +208,16 @@ def finalize_equity_only(mixed_weights: pd.Series, equity_frac: float, tol: floa
     if gap > tol and float(mixed_weights.abs().sum()) > 1e-12:
         raise AssertionError(f"equity-only invariant broken: stock sum {w.abs().sum():.6f} != equity_frac {equity_frac:.6f}")
     return w
+
+
+def equity_only_fallback_weights(b5_weights: pd.Series, equity_frac: float) -> pd.Series:
+    """Equity-only book from a B.5 snapshot at a given equity share (no saved agent state).
+
+    Stock weights are rescaled to ``equity_frac`` (non-tradables dropped) and finalized, so the
+    invariant of ``finalize_equity_only`` holds. Used only on the equity-only path.
+    """
+    stocks = b5_weights.drop(labels=[c for c in NON_TRADABLE_ASSETS if c in b5_weights.index]).fillna(0.0)
+    total = float(stocks.abs().sum())
+    if total > 1e-12:
+        stocks = stocks * (float(equity_frac) / total)
+    return finalize_equity_only(stocks, float(equity_frac))
