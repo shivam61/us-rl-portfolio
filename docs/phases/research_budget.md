@@ -1,6 +1,6 @@
 # Research budget and tracks (2026-11-29)
 
-Status: ACTIVE. Adopted from the owner's review of tracker section 37. Purpose: stop the cycle "find a candidate, find a weakness, add a feature, rerun, find another near miss".
+Status: CLOSED 2026-11-29 (tracker section 39). E1-E5 complete; no further experiments without owner-approved written question, rule and stop. Original: ACTIVE. Adopted from the owner's review of tracker section 37. Purpose: stop the cycle "find a candidate, find a weakness, add a feature, rerun, find another near miss".
 
 ## 1. Rules
 
@@ -14,12 +14,12 @@ Status: ACTIVE. Adopted from the owner's review of tracker section 37. Purpose: 
 
 | Track | Objective | Status |
 |---|---|---|
-| B.5 stock selection | Demonstrate cross-sectional alpha | Parked (tracker 35-36) |
+| B.5 stock selection | Demonstrate cross-sectional alpha | Closed; reopen only with new evidence (tracker 39) |
 | B.4 risk engine | Demonstrate incremental risk-adjusted value | Unproven (book about equals scaled SPY, tracker 35) |
-| SPY + cash | Establish a simple benchmark | Active |
-| Volatility targeting | Test dynamic exposure management | Promising (hypothesis) |
-| Trend following | Test drawdown management | Most promising (hypothesis, unproven) |
-| RL sizing | Demonstrate value over static sizing | Parked pending evidence |
+| SPY + cash | Establish a simple benchmark | Benchmark recorded; adoption undecided |
+| Volatility targeting | Test dynamic exposure management | Open hypothesis, not validated |
+| Trend following | Test drawdown management | Open hypothesis; E2-E4: protection not established on holdout |
+| RL sizing | Demonstrate value over static sizing | Closed pending new evidence |
 
 ## 3. Experiments (question, answer rule, stop)
 
