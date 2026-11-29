@@ -69,7 +69,7 @@ A positive A1 on a survivorship-reduced universe is inconclusive because missing
 
 ## 8. Budget and stop
 
-About 2 to 3 agent-days for A1 and its replication, then one decision note (tracker section 40). Stop after A1 whatever the outcome unless the owner approves A2 in writing.
+About 2 to 3 agent-days for A1 and its replication, then one decision note (tracker section 41). Stop after A1 whatever the outcome unless the owner approves A2 in writing.
 
 ## 9. Owner approvals needed
 
