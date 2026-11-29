@@ -1,5 +1,5 @@
 .venv/
-data/
+/data/
 __pycache__/
 */__pycache__/*
 .pytest_cache/
@@ -13,3 +13,4 @@ runs_final/
 # SPY + cash validation outputs (scratch and data)
 runs_spycash/
 runs_trackA/
+runs_phase2/

@@ -5,6 +5,8 @@ from collections.abc import Callable
 
 import pandas as pd
 
+from src.data.membership import member_flags
+
 logger = logging.getLogger(__name__)
 
 VOL_FEATURES_ASCENDING = [
@@ -18,8 +20,13 @@ VOL_FEATURES_DESCENDING = [
 ]
 
 
-def compute_volatility_score_frame(panel: pd.DataFrame) -> pd.DataFrame:
-    """Build the production volatility alpha sleeve from lagged stock features."""
+def compute_volatility_score_frame(panel: pd.DataFrame, members: pd.DataFrame | None = None) -> pd.DataFrame:
+    """Build the production volatility alpha sleeve from lagged stock features.
+
+    members: optional date x ticker boolean frame (point-in-time membership). When given, non-member
+    rows are set to NaN before the percentile ranks, so every rank is taken over active members only.
+    members=None keeps the original behaviour (rank over every row of the panel).
+    """
     avail_vol_asc = [c for c in VOL_FEATURES_ASCENDING if c in panel.columns]
     avail_vol_dsc = [c for c in VOL_FEATURES_DESCENDING if c in panel.columns]
 
@@ -29,14 +36,20 @@ def compute_volatility_score_frame(panel: pd.DataFrame) -> pd.DataFrame:
     if missing:
         logger.warning("volatility_score missing features: %s", ", ".join(sorted(missing)))
 
+    flags = None if members is None else member_flags(members, panel.index)
+
+    def pooled(col: str) -> pd.Series:
+        series = panel[col]
+        return series if flags is None else series.where(flags)
+
     rank_frames: list[pd.Series] = []
     for col in avail_vol_asc:
         rank_frames.append(
-            panel.groupby(level="date")[col].rank(ascending=True, pct=True).rename(f"rank_{col}")
+            pooled(col).groupby(level="date").rank(ascending=True, pct=True).rename(f"rank_{col}")
         )
     for col in avail_vol_dsc:
         rank_frames.append(
-            panel.groupby(level="date")[col].rank(ascending=False, pct=True).rename(f"rank_{col}")
+            pooled(col).groupby(level="date").rank(ascending=False, pct=True).rename(f"rank_{col}")
         )
 
     result = pd.DataFrame(index=panel.index)
@@ -46,8 +59,6 @@ def compute_volatility_score_frame(panel: pd.DataFrame) -> pd.DataFrame:
         result["volatility_score"] = pd.concat(rank_frames, axis=1).mean(axis=1)
     result["volatility_score_rank"] = result.groupby(level="date")["volatility_score"].rank(pct=True)
     return result
-
-
 def build_alpha_score_provider(
     score_frame: pd.DataFrame,
     score_col: str = "volatility_score",

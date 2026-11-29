@@ -83,7 +83,7 @@ def active_mask_frame(inputs: dict, dates: list[pd.Timestamp], columns: pd.Index
     return pit_mask.reindex(dates, method="ffill").reindex(columns=columns, fill_value=False).fillna(False).astype(bool)
 
 
-def build_vol_path_fast(inputs: dict, exit_rank: int | None) -> dict:
+def build_vol_path_fast(inputs: dict, exit_rank: int | None, top_n: int = 20) -> dict:
     weights_by_date = {}
     selected_by_date = {}
     previous: list[str] = []
@@ -94,12 +94,12 @@ def build_vol_path_fast(inputs: dict, exit_rank: int | None) -> dict:
         scores = scores_by_date.loc[date].where(active.loc[date]).dropna()
         ranked = scores.sort_values(ascending=False)
         if exit_rank is None:
-            selected = ranked.head(20).index.tolist()
+            selected = ranked.head(top_n).index.tolist()
         else:
             rank_map = pd.Series(np.arange(1, len(ranked) + 1), index=ranked.index)
             keep = [ticker for ticker in previous if ticker in rank_map.index and rank_map.loc[ticker] <= exit_rank]
-            entrants = [ticker for ticker in ranked.head(20).index if ticker not in keep]
-            selected = (keep + entrants)[:20]
+            entrants = [ticker for ticker in ranked.head(top_n).index if ticker not in keep]
+            selected = (keep + entrants)[:top_n]
         weights_by_date[date] = equal_weights(selected)
         selected_by_date[date] = selected
         previous = selected
