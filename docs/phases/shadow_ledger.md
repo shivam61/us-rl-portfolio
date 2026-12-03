@@ -54,3 +54,13 @@ Resolved ambiguities and conventions, now part of the spec:
 13. Path guard: every file access sits under the ledger root; tracked .pyc files are never committed.
 
 Verification status of the tool at acceptance: 71 tests pass (1 skipped); V0, V1 (e=0.56), V2 and V3 reproduce the reference spycash returns within 1e-9 (headline and 0%-cash) over 1993-2026-04-24. Not verified: delay0 on the last reference session 2026-04-24 (S2 differs 6e-5, S3 7e-4; cause not established, excluded from the assertion); no daily reference series exists for delay0 beyond the harness; S4 scoring; a real init and update on live data. A one-off live fetch into a temp folder succeeded (550 sessions, 8 dividend facts, 0 revisions, last 60 completed sessions matched the calendar).
+
+## 7. Epoch 1 and the daily routine
+
+Epoch 1 was initialised on 2026-12-03 (10:33 UTC) from the merged tool (exp/no-tlt 4094c40): start close 2026-12-02, NAV 1.0 in cash for S0, S1a-c, S2 and S3; S4 recorded as unavailable (no allocation feed exported). Config hash fc78944593b5, rule set v1. The 24-month clock for the first decision point therefore runs to about 2028-12-02 and no decision is allowed before 500 completed sessions (spec section 4).
+
+Daily routine, from the repo root, after the US close plus 30 minutes:
+1. `.venv/bin/python scripts/shadow_ledger.py update`  (fetches SPY and ^IRX into shadow_ledger/prices/, appends the newly completed sessions)
+2. `.venv/bin/python scripts/shadow_ledger.py verify`  (must print VERIFY OK)
+3. Commit shadow_ledger/ledger/ (the prices folder is gitignored) and push. Never edit ledger files by hand; a change of rules means `init --new-epoch` and restarts the clock.
+`report` prints descriptive metrics only. To track the production book (S4) export its latest.json to a folder outside data/ and pass --book-allocations-dir (only the file hash is recorded; scoring is not implemented).

@@ -1,0 +1,13 @@
+[
+  {
+    "config_hash": "fc78944593b551f3bae892d997dd30e780126006bbd6e668fbf4bc1e2b012ae9",
+    "created_utc": "2026-12-03T10:33:07+00:00",
+    "epoch": 1,
+    "file": "epoch_001.jsonl",
+    "rule_set_version": 1,
+    "start_date": "2026-12-02",
+    "status": "active",
+    "supersede_reason": null,
+    "superseded_by": null
+  }
+]
