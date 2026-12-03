@@ -32,3 +32,12 @@ E5 Survivorship split. Q1: does a simple scaled SPY beat the current book? Q2: d
 ## 4. After E1-E5
 
 Main agent writes one decision note (tracker section) combining E1-E5 with section 37. Owner then chooses: keep the existing system, adopt a SPY + cash variant under new pre-stated gates, or stop. No experiment is added unless the owner approves a written question and rule.
+
+## 5. Reopening rule (adopted 2026-12-03, after the holistic EGM review)
+
+Pattern found (tracker 36-40): each closure was followed by a reopening, with the same answer every time (no detectable stock alpha; the book is about 0.56 SPY plus cash). Rules from now on:
+1. A closed question reopens only on NEW DATA or a stated MECHANISM, never a new variant of the same features or the same history.
+2. Before a plan is approved, a pre-check must show its answer rule can be satisfied on numbers we already have or on cheap independent data (for stock selection: published long-history, survivorship-free factor returns).
+3. At most ONE research plan or experiment is open at a time. No new plan is written while an older one is unclosed; stale "PLAN, not executed" statuses are swept.
+4. No parallel agent worktrees without an owner-approved question, answer rule and stop condition.
+5. Forward evidence (docs/phases/shadow_ledger.md) is the preferred route for small effects: backtests on this one history cannot detect effects under about 0.7 Sharpe.
