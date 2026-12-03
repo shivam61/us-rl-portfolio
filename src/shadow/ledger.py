@@ -6,8 +6,9 @@ Layout under <root>/ledger/:
 
 Every line carries prev_hash (the record_hash of the line before it; the header uses GENESIS) and record_hash
 (sha256 of the canonical JSON of the line without record_hash). Deleting, reordering or editing any line breaks
-the chain. The ledger is self-contained: each day record carries the SPY adjusted close, the ^IRX percent and
-its observation date that were used.
+the chain. The ledger is self-contained: each day record carries the SPY unadjusted close, the SPY dividend credited
+that day, any late-dividend credit (with the original ex-date), the ^IRX percent and its observation date.
+Records for a day never change after they are written; late dividends are credited on the day they are observed.
 """
 
 from __future__ import annotations
@@ -123,8 +124,10 @@ def _day_record(epoch_id: int, cfg_hash: str, sid: str, row: dict) -> dict:
         "target_weight": hd["target"], "signal": hd["signal"], "fill_weight": hd["fill"],
         "traded_weight": hd["traded"], "held_pre_fill": hd["held_pre"], "held_weight": hd["held"],
         "gross_ret": hd["gross"], "cost": hd["cost"], "net_ret": hd["net"], "nav": hd["nav"],
-        "spy_adj_close": row["spy_adj_close"], "irx_pct": row["irx_pct"], "irx_date": row["irx_date"],
-        "spy_ret": row["spy_ret"], "cash_ret": row["cash_ret"],
+        "spy_close": row["spy_close"], "spy_dividend": row["spy_dividend"],
+        "spy_ret": row["spy_ret"], "irx_pct": row["irx_pct"], "irx_date": row["irx_date"],
+        "cash_ret": row["cash_ret"], "late_credit": hd.get("late_credit", 0.0),
+        "late_dividends": row["late_dividends"],
         "variants": {
             v: {k: row[v][k] for k in ("target", "signal", "fill", "traded", "held_pre", "held", "net", "nav")}
             for v in ("delay0", "cash0")
@@ -161,16 +164,15 @@ def build_epoch_lines(entry: dict, cfg: dict, cfg_hash: str, store: px.Store, as
                       book: dict | None, header: dict | None = None) -> list[dict]:
     """Every line of the epoch from its start to `as_of`, chained. Pure function of (store, config, entry)."""
     t0 = pd.Timestamp(entry["start_date"])
-    adj = store.spy_adj
-    adj = adj[adj.index <= as_of]
-    if t0 not in adj.index:
+    tr = px.total_return_inputs(store, as_of)
+    if t0 not in tr.close.index:
         raise LedgerError(f"epoch start {t0.date()} is not a stored session")
     irx = store.irx[store.irx.index <= as_of]
-    rebal = px.month_end_flags(adj.index)
+    rebal = px.month_end_flags(tr.close.index)
     from .rules import build_days
 
-    days_full = build_days(adj, irx, rebal, cfg)
-    sims = simulate_all(days_full, cfg, mode="cash_start", start=t0)
+    days_full = build_days(tr.close, tr.ontime, irx, rebal, cfg)
+    sims = simulate_all(days_full, cfg, mode="cash_start", start=t0, late=tr.late)
     body: list[dict] = []
     first = sims[MODEL_IDS[0]]
     for i in range(len(first)):
@@ -199,7 +201,7 @@ def _new_epoch_entry(root: Path, epoch_id: int, start: pd.Timestamp, cfg_hash: s
 
 
 def last_completed_session(store: px.Store, now: datetime) -> pd.Timestamp:
-    have = store.spy.index
+    have = store.close.index
     if len(have) == 0:
         raise LedgerError("price store is empty: run fetch first")
     done = px.completed_sessions(now, have.min(), have.max())
@@ -289,7 +291,7 @@ def verify(root: Path, now: datetime) -> list[str]:
     store_ok = True
     try:
         store = px.load_store(root)
-        last_done = last_completed_session(store, now) if len(store.spy) else None
+        last_done = last_completed_session(store, now) if len(store.close) else None
     except LedgerError as e:
         store_ok = False
         last_done = None

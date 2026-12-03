@@ -76,10 +76,10 @@ def report_text(root: str | Path, cfg_rule_names: dict[str, str] | None = None) 
     last = s0.index.max()
     spy_ret = s0["spy_ret"].astype(float)
     cash_ret = s0["cash_ret"].astype(float)
-    spy_nav = s0["spy_adj_close"].astype(float) / float(s0["spy_adj_close"].iloc[0])
+    spy_nav = (1.0 + spy_ret.iloc[1:]).cumprod()  # SPY total return from the epoch start (point-in-time dividends)
     spy_net = spy_ret.copy()
     rows = []
-    spy_m = _summ(spy_nav.iloc[1:], spy_net.iloc[1:])
+    spy_m = _summ(spy_nav, spy_net.iloc[1:])
     rows.append(("SPY buy and hold", spy_m, float("nan")))
     spy_now = spy_m["current_dd"]
     alerts = []

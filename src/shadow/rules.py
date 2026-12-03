@@ -161,11 +161,13 @@ def seed_weight(rule: dict) -> float:
 
 
 def simulate_strategy(days: pd.DataFrame, sid: str, rule: dict, cost_bps: float, *,
-                      mode: str = "cash_start", seed_held: float | None = None) -> list[dict]:
+                      mode: str = "cash_start", seed_held: float | None = None,
+                      late: dict | None = None) -> list[dict]:
     """Daily path records for one strategy. `days` rows are sessions; row 0 is the epoch start.
 
-    days columns: spy (adjusted close), irx (percent, forward-filled), irx_date, rebal (bool, last session
-    of month), series (rule series value, NaN when undefined).
+    days columns: spy (total-return index used by the rule series), spy_close, spy_div, spy_ret, irx (percent,
+    forward-filled), irx_date, rebal (bool, last session of month), series (rule series value, NaN when undefined).
+    late: observation session -> late-dividend inputs (see prices.py).
 
     mode 'cash_start': the ledger convention. NAV 1.0 in cash at row 0; the start signal is decided at row 0.
     mode 'seeded' / 'seeded_pending': reference-equivalence harness only. Never used by a live epoch.
@@ -176,11 +178,14 @@ def simulate_strategy(days: pd.DataFrame, sid: str, rule: dict, cost_bps: float,
     if mode not in ("cash_start", "seeded", "seeded_pending"):
         raise ValueError(f"unknown mode {mode!r}")
     cost_rate = cost_bps / 1e4
-    spy = days["spy"].to_numpy(dtype=float)
+    close = days["spy_close"].to_numpy(dtype=float)
+    spy_div = days["spy_div"].to_numpy(dtype=float)
+    spy_ret_all = days["spy_ret"].to_numpy(dtype=float)
     irx = days["irx"].to_numpy(dtype=float)
     irx_date = days["irx_date"].astype(str).to_numpy()
     rebal = days["rebal"].to_numpy(dtype=bool)
     ser = days["series"].to_numpy(dtype=float)
+    late = late or {}
     if mode == "cash_start":
         seed = None
     elif mode == "seeded":
@@ -193,21 +198,25 @@ def simulate_strategy(days: pd.DataFrame, sid: str, rule: dict, cost_bps: float,
     st: dict[str, dict[str, Any]] = {}
     for v in VARIANTS:
         st[v] = {"held": seed if seed is not None else 0.0, "nav": 1.0, "pending": None,
-                 "target": seed if mode == "seeded" else None}
+                 "target": seed if mode == "seeded" else None, "hist": {}}
 
     out: list[dict] = []
     for i in range(len(days)):
-        ret = spy[i] / spy[i - 1] - 1.0 if i > 0 else None
+        ret = float(spy_ret_all[i]) if i > 0 else None
         cash_r = irx[i] / 100.0 / TRADING_DAYS if i > 0 else None
         sv = None if math.isnan(ser[i]) else float(ser[i])
+        date = days.index[i]
+        late_items = late.get(pd.Timestamp(date), []) if i > 0 else []
         rec: dict[str, Any] = {
-            "date": days.index[i], "strategy": sid, "spy_adj_close": float(spy[i]),
+            "date": date, "strategy": sid, "spy_close": float(close[i]), "spy_dividend": float(spy_div[i]),
+            "late_dividends": [],
             "irx_pct": float(irx[i]), "irx_date": irx_date[i],
             "spy_ret": ret, "cash_ret": cash_r,
         }
         for v in VARIANTS:
             s = st[v]
             if i == 0:
+                s["hist"][pd.Timestamp(date)] = s["held"]
                 if mode == "seeded":
                     rec[v] = {"signal": None, "fill": None, "traded": 0.0, "held_pre": s["held"],
                               "held": s["held"], "gross": None, "cost": 0.0, "net": None,
@@ -224,6 +233,7 @@ def simulate_strategy(days: pd.DataFrame, sid: str, rule: dict, cost_bps: float,
                     held, traded, cost = _execute(h0, sig, cost_rate)
                     s["nav"] = 1.0 - cost
                 s["held"] = held
+                s["hist"][pd.Timestamp(date)] = held
                 if sig is not None:
                     s["target"] = sig
                 rec[v] = {"signal": sig, "fill": fill, "traded": traded, "held_pre": h0,
@@ -234,6 +244,17 @@ def simulate_strategy(days: pd.DataFrame, sid: str, rule: dict, cost_bps: float,
             H = s["held"]
             gross = H * ret + (1.0 - H) * c
             h_pre = H * (1.0 + ret) / (1.0 + gross)
+            # late dividends observed today: cash receipt on the weight that held the stock through the ex-date
+            credit = 0.0
+            credit_lines = []
+            for item in late_items:
+                h_ex = s["hist"].get(pd.Timestamp(item["prev_date"]))
+                if h_ex is None:
+                    continue
+                amt = h_ex * item["dividend"] / (item["prev_close"] - item["dividend"])
+                credit += amt
+                credit_lines.append({"ex_date": pd.Timestamp(item["ex_date"]).date().isoformat(),
+                                     "dividend": float(item["dividend"]), "credit": amt})
             sig = signal(rule, h_pre, bool(rebal[i]), sv, is_start=False)
             if _DELAY1[v]:
                 fill = s["pending"]
@@ -241,23 +262,28 @@ def simulate_strategy(days: pd.DataFrame, sid: str, rule: dict, cost_bps: float,
             else:
                 fill = sig
             held, traded, cost = _execute(h_pre, fill, cost_rate)
-            net = gross - cost
+            net = gross + credit - cost
             s["nav"] = s["nav"] * (1.0 + net)
             s["held"] = held
+            s["hist"][pd.Timestamp(date)] = held
             if sig is not None:
                 s["target"] = sig
             rec[v] = {"signal": sig, "fill": fill, "traded": traded, "held_pre": h_pre, "held": held,
-                      "gross": gross, "cost": cost, "net": net, "nav": s["nav"], "target": s["target"]}
+                      "gross": gross, "cost": cost, "net": net, "nav": s["nav"], "target": s["target"],
+                      "late_credit": credit}
+            if v == "headline":
+                rec["late_dividends"] = credit_lines
         out.append(rec)
     return out
 
 
 def simulate_all(days: pd.DataFrame, cfg: dict, *, mode: str = "cash_start", start: pd.Timestamp | None = None,
-                 only: tuple[str, ...] | None = None) -> dict[str, list[dict]]:  # noqa: D401
+                 only: tuple[str, ...] | None = None, late: dict | None = None,
+                 seed_held: dict | None = None) -> dict[str, list[dict]]:
     """Run every model strategy (S4 is never simulated here, see ledger.py).
 
     `days` may start before the epoch so that trailing series (63-day vol, 200-day SMA) are defined at `start`.
-    The path itself starts at `start` (the epoch start, row 0 of the simulation).
+    The path itself starts at `start` (the epoch start, row 0 of the simulation). `late`: see prices.py.
     """
     res: dict[str, list[dict]] = {}
     for sid in MODEL_IDS:
@@ -266,21 +292,29 @@ def simulate_all(days: pd.DataFrame, cfg: dict, *, mode: str = "cash_start", sta
         d = with_series(days, cfg, sid)
         if start is not None:
             d = d.loc[pd.Timestamp(start):]
-        res[sid] = simulate_strategy(d, sid, cfg["strategies"][sid], cfg["cost_bps"], mode=mode)
+        res[sid] = simulate_strategy(d, sid, cfg["strategies"][sid], cfg["cost_bps"], mode=mode, late=late,
+                                     seed_held=(seed_held or {}).get(sid))
     return res
 
 
-def build_days(adj: pd.Series, irx_pct: pd.Series, rebal: pd.Series, cfg: dict) -> pd.DataFrame:
+def build_days(close: pd.Series, ontime_div: pd.Series, irx_pct: pd.Series, rebal: pd.Series,
+               cfg: dict) -> pd.DataFrame:
     """Per-session input frame. Every column at session t uses data dated <= t only.
 
-    adj: SPY adjusted close by session. irx_pct: ^IRX percent by date. rebal: True on the last session of each month.
+    close: SPY unadjusted close. ontime_div: dividend credited on its ex-date (0 elsewhere). spy_ret uses the
+    convention ret_t = close_t / (close_{t-1} - div_t) - 1 (see prices.py). irx_pct: ^IRX percent by date.
+    rebal: True on the last session of each month.
     """
-    idx = adj.index
+    idx = close.index
     union = idx.union(irx_pct.index)
     irx_full = irx_pct.reindex(union).ffill()
     date_src = pd.Series(irx_pct.index, index=irx_pct.index).reindex(union).ffill()
     df = pd.DataFrame(index=idx)
-    df["spy"] = adj.astype(float)
+    df["spy_close"] = close.astype(float)
+    df["spy_div"] = ontime_div.reindex(idx).fillna(0.0).astype(float)
+    df["spy_ret"] = (df["spy_close"] / (df["spy_close"].shift(1) - df["spy_div"]) - 1.0)
+    # total-return index (starts at 1.0): the price series the trend and volatility signals use, as in the reference
+    df["spy"] = (1.0 + df["spy_ret"].fillna(0.0)).cumprod()
     df["irx"] = irx_full.reindex(idx).astype(float)
     df["irx_date"] = date_src.reindex(idx)
     df["rebal"] = rebal.reindex(idx).fillna(False).astype(bool)
