@@ -112,6 +112,9 @@ def build_day_section(run_date: str, pt_dir: Path, alloc_dir: Path) -> str:
             for ticker, w in tw.items():
                 if w > 0:
                     lines.append(f"- {ticker}: {_pct(w)}")
+        if alloc.get("held_stock_weight_sum") is not None:
+            lines.append("")
+            lines.append(f"Held stocks {_pct(alloc['held_stock_weight_sum'])} vs reported equity {_pct(alloc.get('equity_frac'))}")
         lines.append("")
 
     # --- Positions ---

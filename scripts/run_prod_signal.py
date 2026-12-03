@@ -24,7 +24,15 @@ Output schema
   "stress_score":      float,
   "spy_trend_positive": bool,
   "nav":               float,
-  "model_id":          "rl_e7_clean_promoted"
+  "model_id":          "rl_e7_clean_promoted",
+  # Reporting-only held-book fields (added; do not feed state or orders):
+  "held_stock_weight_sum": float,  # sum of the FINAL emitted stock_weights (actual stock holdings)
+  "held_cash_frac":        float,  # 1 - held_stock_weight_sum, floored at 0
+  "reported_vs_held_gap":  float,  # equity_frac - held_stock_weight_sum (WARNING logged if |gap| > 0.05)
+  "book_path":             str,    # "equity_only_2dim" | "b4_beta_band_3dim" | "b5_only" |
+                                   # "carried_between_rebalances" | "unconstrained_3dim"
+  "model_action_dim":      int | null,  # action-space dim of the loaded model; null when no model
+  "held_equity_note":      str,    # equity_frac is the agent's target; held_* are actual holdings
 }
 
 Usage
@@ -181,6 +189,44 @@ def save_portfolio_state(state: dict, allocation: dict) -> None:
 
 # ── Core computation ──────────────────────────────────────────────────────
 
+HELD_EQUITY_NOTE = (
+    "equity_frac is the agent's target exposure; held_* fields are the actual "
+    "stock holdings (stock_weights) emitted for this run."
+)
+REPORTED_VS_HELD_WARN_THRESHOLD = 0.05
+
+
+def _held_book_report(
+    equity_frac: float,
+    emitted_stock_weights: dict,
+    book_path: str,
+    model_action_dim: int | None,
+) -> dict:
+    """Reporting-only description of the book actually held.
+
+    Pure function of the FINAL emitted stock weights. Its output is merged into the
+    allocation JSON and never feeds portfolio state, the RL state, or order generation.
+    """
+    held_stock_weight_sum = round(float(sum(emitted_stock_weights.values())), 6)
+    held_cash_frac = round(max(0.0, 1.0 - held_stock_weight_sum), 6)
+    reported_equity_frac = round(float(equity_frac), 6)
+    reported_vs_held_gap = round(reported_equity_frac - held_stock_weight_sum, 6)
+    if abs(reported_vs_held_gap) > REPORTED_VS_HELD_WARN_THRESHOLD:
+        logger.warning(
+            "REPORTED_VS_HELD_GAP: equity_frac=%.4f but held stock weights sum to %.4f "
+            "(gap %+.4f, book_path=%s). equity_frac is the agent target; held_* are actual holdings.",
+            reported_equity_frac, held_stock_weight_sum, reported_vs_held_gap, book_path,
+        )
+    return {
+        "held_stock_weight_sum": held_stock_weight_sum,
+        "held_cash_frac":        held_cash_frac,
+        "reported_vs_held_gap":  reported_vs_held_gap,
+        "book_path":             book_path,
+        "model_action_dim":      model_action_dim,
+        "held_equity_note":      HELD_EQUITY_NOTE,
+    }
+
+
 def is_rebalance_date(as_of_date: pd.Timestamp, last_rebalance_date: pd.Timestamp | None) -> bool:
     """Return True if as_of_date triggers a rebalance."""
     if last_rebalance_date is None:
@@ -307,6 +353,7 @@ def compute_allocation(
         cash_frac   = portfolio_state["cash_frac"]
 
     equity_only = model is not None and int(model.action_space.shape[0]) == 2
+    model_action_dim = int(model.action_space.shape[0]) if model is not None else None
     carried_weights = portfolio_state.get("last_weights")
 
     # Apply exposure mix to get combined weights (only on rebalance or first run)
@@ -320,20 +367,25 @@ def compute_allocation(
             # 2-sleeve policy: the agent's equity share IS the portfolio; no beta band, no SPY overlay.
             final_weights = finalize_equity_only(mixed_weights, _mix_info["equity_frac"])
             carried_weights = final_weights.to_dict()
+            book_path = "equity_only_2dim"
         elif not beta_slice.empty and beta_slice.abs().sum().sum() > 1e-12:
             constrained, _ = apply_b4_constraints(
                 single_row, beta_slice, stress_series, _B5_VARIANT,
                 control_dates=[as_of_date], benchmark=spy_col,
             )
             final_weights = constrained.iloc[0].fillna(0.0)
+            book_path = "b4_beta_band_3dim"
         else:
             final_weights = mixed_weights
+            book_path = "unconstrained_3dim"
     elif equity_only and portfolio_state.get("last_weights"):
         # Between rebalances hold the agent's last weights (as the training env does), do not snap to B.5.
         final_weights = pd.Series(portfolio_state["last_weights"], dtype=float)
         carried_weights = portfolio_state["last_weights"]
+        book_path = "carried_between_rebalances"
     else:
         final_weights = b5_snap
+        book_path = "b5_only"
 
     # Split into stock vs trend weights
     if _EXCLUDED_TICKERS:
@@ -352,6 +404,9 @@ def compute_allocation(
 
     nav = float(portfolio_state["nav_series"].iloc[-1])
 
+    emitted_stock_weights = {k: round(v, 6) for k, v in stock_weights_dict.items()}
+    held_report = _held_book_report(equity_frac, emitted_stock_weights, book_path, model_action_dim)
+
     allocation = {
         "as_of_date":         str(as_of_date.date()),
         "mode":               mode,
@@ -359,7 +414,7 @@ def compute_allocation(
         "equity_frac":        round(equity_frac, 6),
         "trend_frac":         round(trend_frac, 6),
         "cash_frac":          round(cash_frac, 6),
-        "stock_weights":      {k: round(v, 6) for k, v in stock_weights_dict.items()},
+        "stock_weights":      emitted_stock_weights,
         "trend_weights":      {k: round(v, 6) for k, v in trend_weights_dict.items()},
         "rl_state_vector":       [float(x) for x in rl_state],
         "rl_raw_action":         raw_action,
@@ -368,6 +423,7 @@ def compute_allocation(
         "spy_trend_positive":    spy_trend_positive,
         "nav":                   round(nav, 6),
         "model_id":              "rl_e7_clean_promoted",
+        **held_report,
     }
 
     updated_state = {
