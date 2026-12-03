@@ -9,3 +9,6 @@ __pycache__/
 !.claude/skills/
 runs_ingest/
 runs_final/
+
+# Forward shadow ledger: price cache (never data/raw)
+shadow_ledger/prices/

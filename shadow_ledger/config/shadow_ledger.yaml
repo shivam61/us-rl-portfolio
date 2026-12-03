@@ -1,0 +1,48 @@
+# Forward shadow ledger, frozen rule set version 1.
+# Source of truth: docs/phases/shadow_ledger.md (section 1) and docs/phases/spy_cash_validation_plan.md (V0-V3).
+# Changing any value here starts a NEW EPOCH (spec section 3). The code refuses to run if this file
+# differs from the frozen v1 values in src/shadow/rules.py (FROZEN_V1).
+rule_set_version: 1
+cost_bps: 10.0
+cash:
+  series: "^IRX"
+  units: percent_annual          # ^IRX 4.5 means 4.5% a year
+  daily_return: "yield / 100 / 252"
+  alt_zero_cash: true            # 0% cash NAV reported alongside
+timing:
+  headline_fill: close_t_plus_1  # signal at close t, fill at close t+1, earns from t+2
+  delay0_fill: close_t           # shadow: fill at the signal close, earns from t+1
+  epoch_start: rebalance         # the epoch's first close is a rebalance date for every rule; NAV = 1.0, cash
+strategies:
+  S0:
+    kind: spy_buy_hold
+  S1a:
+    kind: static_exposure
+    exposure: 0.40
+    rebalance: month_end_or_drift
+    drift_band: 0.05
+  S1b:
+    kind: static_exposure
+    exposure: 0.56
+    rebalance: month_end_or_drift
+    drift_band: 0.05
+  S1c:
+    kind: static_exposure
+    exposure: 0.80
+    rebalance: month_end_or_drift
+    drift_band: 0.05
+  S2:
+    kind: vol_target
+    vol_window: 63
+    target_vol: 0.10
+    cap: 1.0
+    floor: 0.0
+    rebalance: month_end
+  S3:
+    kind: trend
+    ma_window: 200
+    exposure_on: 1.0             # quoted-key free: YAML 1.1 reads bare on/off as booleans
+    exposure_off: 0.25
+    rebalance: month_end
+  S4:
+    kind: external_book          # only with --book-allocations-dir; otherwise recorded 'unavailable'
